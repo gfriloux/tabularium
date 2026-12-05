@@ -437,6 +437,8 @@ cve_state() {
   fi
   "${scan[@]}" >"$dir/log" 2>&1 || code=$?
   if [ "$code" -ne 0 ]; then
+    # The reason of the failure is only in vulnxscan's output: its end goes to stderr.
+    tail -n 20 "$dir/log" | sed "s/^/$name: /" >&2
     rm -rf "$dir"
     jq -nc --arg p "$path" --arg r "vulnxscan exited $code" '{status: "failed", toplevel: $p, reason: $r}'
     return

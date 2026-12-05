@@ -188,7 +188,9 @@ in {
     ${deployedThenMain}
     upstream ${A}
     vulnx ${D}
-    tabularium cve clochette >stdout
+    tabularium cve clochette >stdout 2>err
+    grep -q '^main: fake vulnxscan: no fixture for ' err
+    ! grep -q 'no fixture' $export_file
     jq -e '
       .predicate.states.main.status == "failed"
       and .predicate.comparisons.deploy == {status: "unavailable"}
