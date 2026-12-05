@@ -31,6 +31,12 @@ nar_sha256() {
   printf '%s' "${nar_hash#sha256-}" | base64 -d | od -An -tx1 | tr -d ' \n'
 }
 
+# nix path-info exits 0 for a path missing from the store and reports it as null.
+in_store() {
+  nix path-info --json --json-format 2 "$1" 2>/dev/null |
+    jq -e --arg p "${1#/nix/store/}" '.info[$p] != null' >/dev/null
+}
+
 # Written aside then hard-linked: the file appears whole or not at all, and ln
 # refuses to replace one written meanwhile.
 write_new() {
@@ -381,7 +387,7 @@ sbom() {
     exit 5
   fi
   # bombon reads the runtime closure: a missing toplevel means building the host.
-  if [ "$build" = false ] && ! nix path-info --json --json-format 2 "$subject" >/dev/null 2>&1; then
+  if [ "$build" = false ] && ! in_store "$subject"; then
     echo "tabularium: $subject is not in the local store; rerun with --build to build it" >&2
     exit 6
   fi
@@ -431,6 +437,8 @@ cve_state() {
   fi
   "${scan[@]}" >"$dir/log" 2>&1 || code=$?
   if [ "$code" -ne 0 ]; then
+    # The reason of the failure is only in vulnxscan's output: its end goes to stderr.
+    tail -n 20 "$dir/log" | sed "s/^/$name: /" >&2
     rm -rf "$dir"
     jq -nc --arg p "$path" --arg r "vulnxscan exited $code" '{status: "failed", toplevel: $p, reason: $r}'
     return
@@ -503,7 +511,7 @@ cve() {
   # from the commit when the tree was clean.
   local deployed deployed_config=""
   [ "$dirty" != false ] || deployed_config="git+file://$PWD?rev=$commit#$attr"
-  if nix path-info --json --json-format 2 "$subject" >/dev/null 2>&1; then
+  if in_store "$subject"; then
     deployed=$(cve_state deployed "$subject" "$deployed_config" "$no_build")
   elif [ "$dirty" = false ]; then
     deployed=$(cve_state deployed "$deployed_config.config.system.build.toplevel" "$deployed_config" "$no_build")
@@ -576,6 +584,26 @@ newest() {
   find "$1" -maxdepth 1 -name '*.json' | sort | tail -n 1
 }
 
+# Export of a host that status shows: the newest one scanned on <subject> with
+# a comparison to show, else the newest. A scan that only found derivations to
+# build must not hide the last one that compared something.
+usable_cve() {
+  local dir=$1 subject=$2 f
+  [ -d "$dir" ] || return 0
+  if [ -n "$subject" ]; then
+    while IFS= read -r f; do
+      if jq -e --arg s "$subject" '.predicate
+          | .states.deployed.toplevel == $s
+            and ([.comparisons[]?.status] | map(select(. != null and . != "unavailable")) | length > 0)' \
+        "$f" >/dev/null 2>&1; then
+        printf '%s\n' "$f"
+        return 0
+      fi
+    done < <(find "$dir" -maxdepth 1 -name '*.json' | sort -r)
+  fi
+  newest "$dir"
+}
+
 # Exactly one JSON object from a file, or null (with a warning) for anything
 # else: status_input pairs keys and documents, one line each.
 read_export() {
@@ -590,10 +618,10 @@ read_export() {
   fi
 }
 
-# Newest exports of the store, as one document for status.jq. Exports are
+# Exports of the store that status shows, as one document for status.jq. Exports are
 # streamed on stdin as (key, document) pairs: they are too large for arguments.
 status_input() {
-  local dir main freshness host
+  local dir main freshness host record subject
   dir=$(store)
   main=$(git rev-parse -q --verify 'refs/heads/main^{commit}' 2>/dev/null) || main=""
   freshness=$(read_export "$(newest "$dir/freshness")")
@@ -604,10 +632,13 @@ status_input() {
       [ ! -d "$dir/deployments" ] || find "$dir/deployments" -mindepth 1 -maxdepth 1 -type d -printf '%f\n'
       jq -r '.predicate.hosts // {} | keys[]' <<<"$freshness" 2>/dev/null || true
     } | sort -u); do
+      record=$(latest_record "$host")
+      subject=""
+      [ -z "$record" ] || subject=$(jq -r '.subject[0].name // empty' "$record" 2>/dev/null) || subject=""
       jq -nc --arg h "$host" '{kind: "record", host: $h}'
-      read_export "$(latest_record "$host")"
+      read_export "$record"
       jq -nc --arg h "$host" '{kind: "cve", host: $h}'
-      read_export "$(newest "$dir/cve/$host")"
+      read_export "$(usable_cve "$dir/cve/$host" "$subject")"
     done
   } | jq -nc --arg main "$main" '
     [inputs] as $s

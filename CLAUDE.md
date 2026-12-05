@@ -19,7 +19,7 @@ input).
 | `tabularium last <host>` | `<commit> <deployedAt> [dirty]` of the newest record, exit 1 if none or unreadable |
 | `tabularium freshness` | No argument (64 otherwise). Prints an input table (root nixpkgs inputs of `flake.lock` on `main`: lag vs upstream, days + commits), a host table (per host: nixpkgs pinned by its last deployed commit vs `main`'s, days + commits) and `export: <path>` |
 | `tabularium cve <host> [--no-build] [--osv]` | Scans 3 states with vulnxscan (OSV off unless `--osv`: it would send each host's component list to api.osv.dev): `deployed` (record subject), `main`, `update` (`main` + root `nixpkgs` at upstream head). Prints `deployed → main` and `main → update`: CVEs fixed (solid/triage/patch), new, remaining, kernel apart, bumps of important packages; `export: <path>` |
-| `tabularium status [<host>]` | Reads the newest exports only (no `nix`, no network, ~0.2 s). Overview: per host deployed date, nixpkgs date, lag behind `main`, CVEs fixed by deploy / by update, scan date; `stale` and `[main moved since scan]` markers; up to 5 fixed CVEs per host. With `<host>`: full detail (tiers, bumps) |
+| `tabularium status [<host>]` | Reads exports only (no `nix`, no network, ~0.5 s); per host, the newest `cve` export scanned on the deployed toplevel with a comparison to show, else the newest. Overview: per host deployed date, nixpkgs date, lag behind `main`, CVEs fixed by deploy / by update, scan date; `stale` and `[main moved since scan]` markers; up to 5 fixed CVEs per host. With `<host>`: full detail (tiers, bumps) |
 | `tabularium sbom <host> [--build]` | bombon CycloneDX SBOM of the toplevel of the newest record, at its commit. Prints `components`/`purl`/`cpe`/`licenses` counts and `export: <path>` |
 
 - Store: `${TABULARIUM_STORE:-$HOME/.tabularium}`, never committed.
@@ -30,10 +30,11 @@ input).
 - `freshness` export: `$TABULARIUM_STORE/<repo>/freshness/<YYYYMMDDTHHMMSSZ>.json`, predicate type `https://github.com/gfriloux/tabularium/predicates/freshness/v0.1`.
 - `freshness` scope: root nixpkgs inputs only; lags in days + commits. `GITHUB_TOKEN` optional (unauthenticated GitHub API: 60 req/h). Offline: commits `?`/null, upstream `unavailable`.
 - `sbom` export: `$TABULARIUM_STORE/<repo>/sbom/<host>/<commit>.cdx.json`, a cache keyed by commit: reused as is, delete it to recompute (bombon upgrade). Refuses a dirty record (exit 2) and a commit missing from the clone (exit 1). No GC root: run it soon after deploying.
-- `cve` export: `$TABULARIUM_STORE/<repo>/cve/<host>/<YYYYMMDDTHHMMSSZ>.json`, predicate type `https://github.com/gfriloux/tabularium/predicates/cve/v0.1`. Tiers: solid = ≥ 2 sources, triage = 1, patch = named by a nixpkgs patch file (vulnxscan log). A comparison is `degraded` when a source is missing on one side (WARNING lines of vulnxscan's log) or warnings exist. Realises states by default (prints `<state>: N derivations to build`); `--no-build` marks states needing a local build `skipped`.
+- `cve` export: `$TABULARIUM_STORE/<repo>/cve/<host>/<YYYYMMDDTHHMMSSZ>.json`, predicate type `https://github.com/gfriloux/tabularium/predicates/cve/v0.1`. Tiers: solid = ≥ 2 sources, triage = 1, patch = named by a nixpkgs patch file (vulnxscan log). A comparison is `degraded` when a source is missing on one side (WARNING lines of vulnxscan's log) or warnings exist. Realises states by default (prints `<state>: N derivations to build`); `--no-build` marks states needing a local build `skipped`. When vulnxscan fails, the last 20 lines of its log go to stderr (`<state>: …`), never to the export.
 - Large JSON (cve states, exports) never goes through a command-line argument (128 KiB cap): files, `jq -s`, or stdin.
 - Important packages (`src/important.nix`): `environment.systemPackages`, home-manager `home.packages`, `.package` of enabled `services`/`programs`/`virtualisation`, the kernel.
 - Dirty = `git diff --quiet HEAD` fails. Untracked files do not count (flakes ignore them).
+- Presence in the store: `in_store` (`nix path-info` exits 0 for a missing path and reports it as `null`).
 - Subject = toplevel store path, digest `sha256` = NAR hash in hex (`nix path-info --json --json-format 2`).
 - Predicate type: `https://github.com/gfriloux/tabularium/predicates/deployment/v0.1`.
 - `TABULARIUM_NOW` overrides the timestamp (tests only).
@@ -58,7 +59,7 @@ default branch, `main`.
   `nix eval --json` fail.
 - Fake `nix build` logs its arguments to `$TMPDIR/nix-build.log` and serves a
   3-component CycloneDX fixture. `FAKE_NIX_TOPLEVEL` overrides the evaluated
-  toplevel, `FAKE_NIX_MISSING` makes `path-info` fail.
+  toplevel, `FAKE_NIX_MISSING` makes `path-info` report a missing path (exit 0, `null`).
 - Lot 4 fakes: `vulnxscan` serves `$FAKE_VULNX/<toplevel basename>.csv` (+ `.log`)
   and logs calls to `$TMPDIR/vulnxscan.log`; fake `nix` maps `?rev=<sha>` to
   `$FAKE_NIX_TOPLEVELS/<sha>` and `--override-input` to `$FAKE_NIX_TOPLEVELS/update`,

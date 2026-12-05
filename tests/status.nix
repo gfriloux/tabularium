@@ -221,6 +221,27 @@ in {
     grep -qx 'deployed → main: unavailable (deployed: needs a local build of 3 derivations)' detail
   '';
 
+  # A later scan with nothing to compare does not hide the last usable one.
+  status_usable_scan_kept = mkStatus "status-usable-scan-kept" ''
+    ${skitarii}
+    export states_extra='{"deployed":{"status":"skipped","reason":"needs a local build of 3 derivations"}}'
+    cvex skitarii 20261109T080000Z "$main" ${S} '{"status":"unavailable"}' '{"status":"unavailable"}'
+    tabularium status >stdout
+    grep -Eq '^skitarii .* 6 \(5 triage, 1 patch\) +0 +2026-11-08 10:27$' stdout
+    tabularium status skitarii >detail
+    grep -q 'scanned      2026-11-08 10:27' detail
+  '';
+
+  # … unless the host was redeployed since: that scan is of another toplevel.
+  status_usable_scan_redeployed = mkStatus "status-usable-scan-redeployed" ''
+    ${skitarii}
+    rec skitarii 20261108T120000Z ${C} /nix/store/11111111111111111111111111111111-nixos-system-skitarii-26.11.20261105.f9a75f4
+    export states_extra='{"deployed":{"status":"skipped","reason":"needs a local build of 3 derivations"}}'
+    cvex skitarii 20261109T080000Z "$main" ${S} '{"status":"unavailable"}' '{"status":"unavailable"}'
+    tabularium status >stdout
+    grep -Eq '^skitarii .* \? +\? +2026-11-09 08:00$' stdout
+  '';
+
   # Odd files in the store: each is skipped with a warning, the rest is shown.
   status_odd_exports = mkStatus "status-odd-exports" ''
     ${skitarii}

@@ -57,7 +57,8 @@
       path-info)
         # Mimics nix 2.34: plain --json is deprecated, format 2 keys by base name under .info.
         [ "$2 $3 $4" = "--json --json-format 2" ] || { echo "fake nix: expected --json --json-format 2" >&2; exit 98; }
-        [ -z "''${FAKE_NIX_MISSING:-}" ] || { echo "fake nix: path '$5' is not valid" >&2; exit 1; }
+        # A path missing from the store is not an error: exit 0 and a null entry.
+        [ -z "''${FAKE_NIX_MISSING:-}" ] || { printf '{"info":{"%s":null}}' "''${5#/nix/store/}"; exit 0; }
         printf '{"info":{"%s":{"narHash":"sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="}}}' "''${5#/nix/store/}"
         ;;
       build)
