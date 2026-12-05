@@ -170,27 +170,52 @@ fn detail(store: &Store, e: &CveEntry, cov: &Coverage) -> String {
             ]
         })
         .collect();
+    let mut clear_rows = Vec::new();
+    let mut uncovered_rows = Vec::new();
     for repo in &store.repos {
         for host in &repo.hosts {
-            let why = match cover(host) {
-                Cover::Covered => continue,
-                Cover::Stale => "stale scan",
-                Cover::Never => "not scanned",
-            };
-            rows.push(vec![
-                esc(&repo.name),
-                link(
-                    &format!("{UP}{}", host_href(&repo.name, &host.name)),
-                    &host.name,
-                ),
-                "?".into(),
-                "?".into(),
-                "?".into(),
-                "?".into(),
-                "?".into(),
-                warn(why),
-            ]);
+            let href = link(
+                &format!("{UP}{}", host_href(&repo.name, &host.name)),
+                &host.name,
+            );
+            match (cover(host), &host.scan) {
+                (Cover::Covered, Some(scan)) => {
+                    if !affected.contains(&(repo.name.as_str(), host.name.as_str())) {
+                        let dash = || "-".to_string();
+                        clear_rows.push(vec![
+                            esc(&repo.name),
+                            href,
+                            "clear".into(),
+                            dash(),
+                            dash(),
+                            dash(),
+                            dash(),
+                            esc(&crate::html::when(&scan.generated_at)),
+                        ]);
+                    }
+                }
+                (cover, _) => {
+                    let why = if cover == Cover::Stale {
+                        "stale scan"
+                    } else {
+                        "not scanned"
+                    };
+                    let q = || "?".to_string();
+                    uncovered_rows.push(vec![
+                        esc(&repo.name),
+                        href,
+                        q(),
+                        q(),
+                        q(),
+                        q(),
+                        q(),
+                        warn(why),
+                    ]);
+                }
+            }
         }
     }
+    rows.extend(clear_rows);
+    rows.extend(uncovered_rows);
     format!("<dl>\n{dl}</dl>\n{}", table("cve-hosts", &PAGE_HEAD, &rows))
 }

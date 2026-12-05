@@ -291,8 +291,9 @@ fn hosts_not_covered_are_listed_as_such() {
     assert!(r.contains("stale scan"), "{r}");
     // The stale scan's own CVE is not counted as a finding.
     assert!(!r.contains("bind"), "{r}");
-    assert!(
-        lines(&p, "href=\"../host/nixos/okay.html\"").is_empty(),
+    assert_eq!(
+        lines(&p, "href=\"../host/nixos/okay.html\"").len(),
+        1,
         "{p}"
     );
 }
@@ -419,4 +420,35 @@ fn the_list_is_sorted_by_severity_then_id() {
     assert!(at("CVE-2026-2") < at("CVE-2026-3"));
     assert!(at("CVE-2026-3") < at("CVE-2026-4"));
     assert!(at("CVE-2026-4") < at("CVE-2026-1"));
+}
+
+#[test]
+fn every_host_of_the_store_has_a_row_on_a_cve_page() {
+    let f = Fixture::new();
+    scan(
+        &f,
+        "skitarii",
+        S,
+        &[plain("CVE-2026-1", "bind")],
+        NONE,
+        NONE,
+    );
+    scan(&f, "okay", S, &[], NONE, NONE);
+    f.record("nixos", "clochette", "20261107T213427Z", C, CLOCHETTE);
+    let p = f.generate().read("cve/CVE-2026-1.html");
+    let host_rows: Vec<String> = lines(&p, "href=\"../host/");
+    assert_eq!(host_rows.len(), 3, "{p}");
+    assert!(p.contains("1 affected, 1 clear, 1 not covered"), "{p}");
+    // Affected, then clear, then not covered.
+    assert!(host_rows[0].contains("skitarii"), "{p}");
+    assert!(host_rows[1].contains("okay"), "{p}");
+    assert!(host_rows[2].contains("clochette"), "{p}");
+    let clear = &host_rows[1];
+    assert!(clear.contains("<td>clear</td>"), "{clear}");
+    assert!(clear.contains("2026-11-08 10:27"), "{clear}");
+    assert!(
+        !clear.contains('?') && !clear.contains("not scanned"),
+        "{clear}"
+    );
+    assert_eq!(clear.matches("<td>-</td>").count(), 4, "{clear}");
 }
