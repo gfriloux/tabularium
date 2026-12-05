@@ -87,14 +87,7 @@ fn row(repo: &Repo, host: &Host) -> Vec<String> {
         .map_or("?".to_string(), |r| when(&r.deployed_at));
     let deployed = deployed_at.split(' ').next().unwrap_or("?").to_string();
 
-    let behind = behind_main(repo, host);
-    let behind_cell = if behind == "stale"
-        || (behind != "?" && behind != "up-to-date" && !behind.starts_with("ahead"))
-    {
-        warn(&behind)
-    } else {
-        esc(&behind)
-    };
+    let behind_cell = behind_cell(repo, host);
 
     let figure = |n: Option<usize>, degraded: bool, anchor: &str| match n {
         None => "?".to_string(),

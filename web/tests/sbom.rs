@@ -220,3 +220,15 @@ fn a_package_name_with_markup_is_shown_as_text() {
     assert!(p.contains("a&lt;b&gt;&amp;&quot;c"), "{p}");
     assert!(!p.contains("a<b>"));
 }
+
+#[test]
+fn the_sbom_page_opens_with_the_coverage_sentence() {
+    let f = Fixture::new();
+    f.record("nixos", "skitarii", "20261107T213427Z", C, S);
+    f.sbom("nixos", "skitarii", C, COMPONENTS);
+    f.record("nixos", "clochette", "20261107T213427Z", C, S);
+    let p = f.generate().read("sbom.html");
+    let sentence = "<p>1 with a current SBOM, 0 with an outdated one, 1 without</p>";
+    assert!(p.contains(sentence), "{p}");
+    assert!(p.find(sentence).unwrap() < p.find("<table id=\"sbom\"").unwrap());
+}

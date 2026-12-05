@@ -47,6 +47,17 @@ Consumer: `gfriloux/nixos` wraps every `just install*` recipe with
 (direnv). Merged in gfriloux/nixos#131; its input follows this repo's
 default branch, `main`.
 
+## Known differences between `status` and the site
+
+| Case | Site | `status` |
+|---|---|---|
+| Newest record unreadable | Shows the older record | `never` |
+| Newest cve export unreadable, no usable one | Falls back to an older readable export | `?` |
+| cve export whose predicate is not an object | Skipped | Not guarded |
+| Freshness host entry without nixpkgs lag | `?` | `stale` |
+| `[+N uncertain]` | Not on the fleet page | Shown |
+| `main moved since scan` | Compares with the freshness export | Compares with the local `main` |
+
 ## Tests
 
 `nix flake check` runs everything: STC purity seals (`nix`, `gitleaks`,
@@ -101,7 +112,7 @@ default branch, `main`.
 
 ## Open items, in order
 
-1. Lot 4 (CVEs, important bumps), the CLI view (`status`) and the web view are done. Next (owner's call): SBOM at `record` (no host has an SBOM for its current deployment), the store key (checkout dirname) before the collecting API, then VEX/triage. Kept for later: bombon has few but exact CPE (40/1519 on exampleHost), sbomnix many guessed ones (376/481 vendor = product); kernel CVE counts do not move with kernel bumps (193 on 6.18.57 and .60); sbomnix also ships `vulnxscan-diff`. Rust may come with the analysers.
+1. Lot 4 (CVEs, important bumps), the CLI view (`status`) and the web view are done. Next (owner's call): SBOM at `record` (no host has an SBOM for its current deployment), the store key (checkout dirname) before the collecting API, then VEX/triage. Kept for later: bombon has few but exact CPE (40/1519 on exampleHost), sbomnix many guessed ones (376/481 vendor = product); kernel CVE counts do not move with kernel bumps (193 on 6.18.57 and .60); sbomnix also ships `vulnxscan-diff`.
 2. **Polish, later** (POC first, owner 2026-11-07). GPG-signed commits need the owner's key: agents stage, the owner or the main session commits. Review minors:
    `deployedAt` is the start time; `last` takes any `*.json`; store key is
    the checkout dirname; host not validated (`--allow-dirty` as host); fake
@@ -115,6 +126,8 @@ default branch, `main`.
    Lot 3: licences on 177/1519 components only (none on linux, openssl,
    samba, tailscale); container SBOMs postponed, images in `nixos` are
    pinned by tag without digest.
+   Tests: the `!`-negated assertions in `tests/status.nix` and `tests/cve.nix`
+   cannot fail under `errexit`; rewrite them as `if …; then exit 1; fi`.
 
 ## Related
 

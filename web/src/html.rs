@@ -144,6 +144,18 @@ pub fn filters(table_id: &str, with_tier: bool, with_severity: bool, with_kernel
     out
 }
 
+/// The controls of the components table: search by name, and only rows with a known licence.
+/// Hidden until `site.js` runs.
+pub fn licence_filters(table_id: &str) -> String {
+    let id = esc(table_id);
+    format!(
+        "<form class=\"filters\" hidden>\n\
+<p><label for=\"{id}-q\">name</label><input id=\"{id}-q\" type=\"search\" data-filter-for=\"{id}\"></p>\n\
+<p><input id=\"{id}-licence\" type=\"checkbox\" data-filter=\"licence\"><label for=\"{id}-licence\">with licence only</label></p>\n\
+<p><output id=\"{id}-count\" for=\"{id}-q\" aria-live=\"polite\"></output></p>\n</form>"
+    )
+}
+
 /// The navigation entry marked as the current page.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Nav {

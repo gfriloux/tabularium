@@ -178,6 +178,30 @@ fn filters_sit_above_the_cve_tables() {
 }
 
 #[test]
+fn components_have_a_filter_above_their_table() {
+    let (_f, site) = site();
+    let host = site.read(HOST);
+    let comp = &host[host.find("<section id=\"components\">").unwrap()..];
+    let form = comp.find("<form class=\"filters\" hidden").expect("form");
+    assert!(
+        form < comp.find("<table id=\"components-table\"").unwrap(),
+        "{comp}"
+    );
+    assert!(
+        comp.contains("data-filter-for=\"components-table\""),
+        "{comp}"
+    );
+    assert!(
+        comp.contains("<label for=\"components-table-q\">name</label>"),
+        "{comp}"
+    );
+    assert!(
+        comp.contains("<input id=\"components-table-licence\" type=\"checkbox\" data-filter=\"licence\"><label for=\"components-table-licence\">with licence only</label>"),
+        "{comp}"
+    );
+}
+
+#[test]
 fn controls_are_hidden_until_the_script_runs() {
     let (_f, site) = site();
     for rel in [HOST, "cve/index.html", "packages.html"] {

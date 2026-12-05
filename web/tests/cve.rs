@@ -455,3 +455,76 @@ fn every_host_of_the_store_has_a_row_on_a_cve_page() {
     );
     assert_eq!(clear.matches("<td>-</td>").count(), 4, "{clear}");
 }
+
+#[test]
+fn a_cve_named_index_does_not_replace_the_list() {
+    let f = Fixture::new();
+    scan(
+        &f,
+        "skitarii",
+        S,
+        &[plain("index", "bind"), plain("CVE-2026-1", "bind")],
+        NONE,
+        NONE,
+    );
+    let site = f.generate();
+    let p = site.read(LIST);
+    assert!(p.contains("<h1>CVE</h1>"), "{p}");
+    assert!(p.contains("CVE-2026-1"), "{p}");
+    assert!(
+        site.stderr
+            .contains("tabularium: cve/index.html collides with another page, skipped"),
+        "{}",
+        site.stderr
+    );
+}
+
+#[test]
+fn two_ids_with_one_slug_give_one_page_and_a_warning() {
+    let f = Fixture::new();
+    scan(
+        &f,
+        "skitarii",
+        S,
+        &[plain("CVE-1/x", "bind"), plain("CVE-1_x", "bind")],
+        NONE,
+        NONE,
+    );
+    let site = f.generate();
+    let pages = site
+        .files()
+        .into_iter()
+        .filter(|p| p.starts_with("cve/CVE-1_x"))
+        .count();
+    assert_eq!(pages, 1);
+    assert_eq!(
+        site.stderr
+            .matches("tabularium: cve/CVE-1_x.html collides with another page, skipped")
+            .count(),
+        1,
+        "{}",
+        site.stderr
+    );
+}
+
+#[test]
+fn markup_in_a_package_and_a_host_is_shown_as_text() {
+    let f = Fixture::new();
+    scan(
+        &f,
+        "a<b>&c",
+        S,
+        &[plain("CVE-2026-1", "a<b>&\\\"c")],
+        NONE,
+        NONE,
+    );
+    let site = f.generate();
+    for rel in [LIST, "cve/CVE-2026-1.html"] {
+        let p = site.read(rel);
+        assert!(p.contains("a&lt;b&gt;&amp;&quot;c"), "{rel}: {p}");
+        if rel != LIST {
+            assert!(p.contains("a&lt;b&gt;&amp;c"), "{rel}: {p}");
+        }
+        assert!(!p.contains("a<b>"), "{rel}: {p}");
+    }
+}

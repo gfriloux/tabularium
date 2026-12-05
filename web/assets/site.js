@@ -90,6 +90,7 @@
     var tier = form.querySelector('[data-filter="tier"]');
     var severity = form.querySelector('[data-filter="severity"]');
     var kernel = form.querySelector('[data-filter="kernel"]');
+    var licence = form.querySelector('[data-filter="licence"]');
     var count = form.querySelector("output");
     // With tier or severity controls, only CVE rows (they carry data-severity) are filtered.
     var cveOnly = Boolean(tier || severity);
@@ -103,6 +104,9 @@
       }
       // An unknown severity (`-`) is kept: it is not known to be below the minimum.
       if (severity && severity.value !== "any" && parseFloat(row.getAttribute("data-severity")) < parseFloat(severity.value)) {
+        return false;
+      }
+      if (licence && licence.checked && row.getAttribute("data-licence") !== "1") {
         return false;
       }
       return !(kernel && !kernel.checked && row.hasAttribute("data-kernel"));
@@ -132,7 +136,7 @@
       event.preventDefault();
     });
     field.addEventListener("input", apply);
-    [tier, severity, kernel].forEach(function (control) {
+    [tier, severity, kernel, licence].forEach(function (control) {
       if (control) {
         control.addEventListener("change", apply);
       }

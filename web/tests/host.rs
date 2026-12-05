@@ -64,7 +64,7 @@ fn header_states_the_deployment() {
     );
     assert!(!p.contains("dirty</dd>"), "{p}");
     assert!(
-        p.contains("<dt>behind main</dt>\n<dd>15 d, 11301 c</dd>"),
+        p.contains("<dt>behind main</dt>\n<dd><span class=\"warn\">15 d, 11301 c</span></dd>"),
         "{p}"
     );
     assert!(
@@ -541,4 +541,122 @@ fn bumps_are_none_unknown_or_a_table() {
     let p = f.generate().read(PAGE);
     assert!(p.contains("deployed → main: unknown"), "{p}");
     assert!(p.contains("main → update: none"), "{p}");
+}
+
+#[test]
+fn kernel_counts_are_shown_next_to_each_comparison() {
+    let f = Fixture::new();
+    recorded(&f);
+    let deploy = NONE.replace(
+        r#""kernel":{"from":1,"to":1}"#,
+        r#""kernel":{"from":193,"to":190}"#,
+    );
+    let update = NONE.replace(
+        r#""kernel":{"from":1,"to":1}"#,
+        r#""kernel":{"from":190,"to":188}"#,
+    );
+    f.cve(
+        "nixos",
+        "skitarii",
+        "20261108T102706Z",
+        MAIN,
+        &states(S),
+        &deploy,
+        &update,
+    );
+    let p = f.generate().read(PAGE);
+    let sec = section(&p, "cve");
+    let at = |h: &str| sec.find(h).unwrap_or_else(|| panic!("no {h} in {sec}"));
+    let k1 = at("<p>kernel: 193 → 190</p>");
+    let k2 = at("<p>kernel: 190 → 188</p>");
+    assert!(
+        at("<h3>fixed by deploy") < k1 && k1 < at("<h3>fixed by update"),
+        "{sec}"
+    );
+    assert!(
+        at("<h3>fixed by update") < k2 && k2 < at("<h3>new"),
+        "{sec}"
+    );
+}
+
+#[test]
+fn no_kernel_line_without_a_comparison_or_counts() {
+    let f = Fixture::new();
+    recorded(&f);
+    let no_kernel = NONE.replace(r#""kernel":{"from":1,"to":1},"#, "");
+    f.cve(
+        "nixos",
+        "skitarii",
+        "20261108T102706Z",
+        MAIN,
+        &states(S),
+        &no_kernel,
+        r#"{"status":"unavailable"}"#,
+    );
+    let p = f.generate().read(PAGE);
+    assert!(!section(&p, "cve").contains("<p>kernel:"), "{p}");
+}
+
+#[test]
+fn component_rows_say_whether_a_licence_is_known() {
+    let f = Fixture::new();
+    recorded(&f);
+    f.sbom(
+        "nixos",
+        "skitarii",
+        C,
+        r#"[{"name":"openssl","version":"3.0"},{"name":"zlib","version":"1.3.1","licenses":[{"license":{"id":"Zlib"}}]}]"#,
+    );
+    let p = f.generate().read(PAGE);
+    let comp = section(&p, "components");
+    assert!(
+        comp.contains("<tr data-licence=\"0\"><td>openssl</td>"),
+        "{comp}"
+    );
+    assert!(
+        comp.contains("<tr data-licence=\"1\"><td>zlib</td>"),
+        "{comp}"
+    );
+}
+
+#[test]
+fn two_hosts_with_one_slug_give_one_page_and_a_warning() {
+    let f = Fixture::new();
+    f.record("nixos", "a b", "20261107T213427Z", C, S);
+    f.record("nixos", "a_b", "20261107T213427Z", C, S);
+    f.sbom("nixos", "a b", C, COMPONENTS);
+    f.sbom("nixos", "a_b", C, COMPONENTS);
+    let site = f.generate();
+    let pages = site
+        .files()
+        .into_iter()
+        .filter(|p| p.starts_with("host/nixos/"))
+        .count();
+    assert_eq!(pages, 1, "{:?}", site.files());
+    assert!(
+        site.stderr
+            .contains("tabularium: host/nixos/a_b.html collides with another page, skipped"),
+        "{}",
+        site.stderr
+    );
+}
+
+#[test]
+fn behind_main_is_a_warning_when_stale_like_the_fleet_cell() {
+    let f = Fixture::new();
+    f.record("nixos", "skitarii", "20261107T213427Z", C, S);
+    f.freshness("nixos", "20261106T000000Z", MAIN, HOSTS, INPUTS);
+    let site = f.generate();
+    let p = site.read(PAGE);
+    assert!(
+        p.contains("<dt>behind main</dt>\n<dd><span class=\"warn\">stale</span></dd>"),
+        "{p}"
+    );
+    assert!(site
+        .read("index.html")
+        .contains("<span class=\"warn\">stale</span>"));
+    let g = Fixture::new();
+    g.record("nixos", "skitarii", "20261107T213427Z", C, S);
+    let p = g.generate().read(PAGE);
+    assert!(p.contains("<dt>behind main</dt>\n<dd>?</dd>"), "{p}");
 }

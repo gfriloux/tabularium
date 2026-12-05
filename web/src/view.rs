@@ -61,6 +61,20 @@ pub fn behind_main(repo: &Repo, host: &Host) -> String {
     }
 }
 
+/// The `behind main` cell shared by the fleet and host pages: `stale` and a lag in days and
+/// commits are warnings, `?`, `up-to-date` and `ahead` are not.
+pub fn behind_cell(repo: &Repo, host: &Host) -> String {
+    let behind = behind_main(repo, host);
+    let text = crate::html::esc(&behind);
+    if behind == "stale"
+        || (behind != "?" && behind != "up-to-date" && !behind.starts_with("ahead"))
+    {
+        format!("<span class=\"warn\">{text}</span>")
+    } else {
+        text
+    }
+}
+
 pub fn main_moved(repo: &Repo, host: &Host) -> bool {
     let scan = host.scan.as_ref().and_then(|s| s.main_commit.as_ref());
     let fresh = repo.freshness.as_ref().and_then(|f| f.main_commit.as_ref());

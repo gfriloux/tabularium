@@ -38,7 +38,8 @@ fn one_block_per_repository_with_its_upstream_lag() {
     let index = f.generate().read("index.html");
     let nixos = index.find("<h2>nixos</h2>").expect("nixos block");
     let infra = index.find("<h2>infra</h2>").expect("infra block");
-    assert_ne!(nixos, infra);
+    // Repositories are sorted by name.
+    assert!(infra < nixos, "{index}");
     assert!(index.contains(
         "nixpkgs (nixos-unstable): behind upstream 15 d, 11301 c, checked 2026-11-07 21:52"
     ));

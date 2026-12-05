@@ -23,6 +23,8 @@ pub fn generate(store: &Path, out: &Path, explicit_out: bool, now: &str) -> Resu
     let cves = crate::pages::cve::render(&loaded, now);
     let packages = crate::pages::packages::render(&loaded, now);
     let sbom = crate::pages::sbom::render(&loaded, now);
+    // Order matters: the first file for a path wins (see `keep_first`), so the list pages
+    // (`cve/index.html` leads `cves`) come before the pages named after store data.
     let mut files: Vec<(PathBuf, Vec<u8>)> = vec![(index_path, index.into_bytes())];
     files.extend(hosts.into_iter().map(|(p, h)| (p, h.into_bytes())));
     files.extend(cves.into_iter().map(|(p, h)| (p, h.into_bytes())));
@@ -42,7 +44,26 @@ pub fn generate(store: &Path, out: &Path, explicit_out: bool, now: &str) -> Resu
             include_str!("../assets/site.js").as_bytes().to_vec(),
         ),
     ]);
-    write_site(out, explicit_out, &files)
+    write_site(out, explicit_out, &keep_first(files))
+}
+
+/// Names from the store are slugged, so two of them can give one path: keep the first file
+/// of a path, say so for each later one.
+fn keep_first(files: Vec<(PathBuf, Vec<u8>)>) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut seen = std::collections::BTreeSet::new();
+    files
+        .into_iter()
+        .filter(|(path, _)| {
+            let fresh = seen.insert(path.clone());
+            if !fresh {
+                eprintln!(
+                    "tabularium: {} collides with another page, skipped",
+                    path.display()
+                );
+            }
+            fresh
+        })
+        .collect()
 }
 
 /// Every SBOM attached to a record, unchanged, where `view::sbom_href` points.

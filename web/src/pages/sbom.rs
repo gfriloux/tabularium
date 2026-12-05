@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use crate::cross::sbom_coverage;
 use crate::html::{esc, page, table, Nav};
 use crate::model::*;
 use crate::view::*;
@@ -65,5 +66,12 @@ fn body(store: &Store) -> String {
     if rows.is_empty() {
         return "<p>No deployment is recorded yet.</p>".to_string();
     }
-    table("sbom", &HEAD, &rows)
+    let c = sbom_coverage(store);
+    format!(
+        "<p>{} with a current SBOM, {} with an outdated one, {} without</p>\n{}",
+        c.current,
+        c.outdated,
+        c.missing,
+        table("sbom", &HEAD, &rows)
+    )
 }

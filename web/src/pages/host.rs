@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::path::PathBuf;
 
-use crate::html::{esc, filters, page, table, table_attrs, when, Nav};
+use crate::html::{esc, filters, licence_filters, page, table, table_attrs, when, Nav};
 use crate::model::*;
 use crate::view::*;
 
@@ -106,11 +106,10 @@ fn header(repo: &Repo, host: &Host) -> String {
         SbomStatus::Outdated(_, rec) => warn(&outdated_label(rec)),
         SbomStatus::Missing => warn("missing"),
     };
-    let behind = behind_main(repo, host);
     let rows = [
         ("repository", esc(&repo.name)),
         ("deployed", esc(&deployed)),
-        ("behind main", esc(&behind)),
+        ("behind main", behind_cell(repo, host)),
         ("scanned", scanned),
         ("SBOM", sbom),
     ];
@@ -307,14 +306,22 @@ fn fixed(
                 ("patch", &d.fixed_patch),
             ]);
             format!(
-                "<h3>{} ({}){}</h3>\n{}",
+                "<h3>{} ({}){}</h3>\n{}{}",
                 esc(title),
                 rows.len(),
                 degraded_tag(d),
+                kernel_line(d),
                 table_attrs(id, &CVE_HEAD, &rows)
             )
         }
     }
+}
+
+/// `kernel: 193 → 190`, as the CLI prints it, or nothing when the counts are unknown.
+fn kernel_line(d: &Diff) -> String {
+    d.kernel.map_or(String::new(), |(from, to)| {
+        format!("<p>kernel: {from} → {to}</p>\n")
+    })
 }
 
 fn degraded_tag(d: &Diff) -> String {
@@ -415,22 +422,30 @@ fn components_section(host: &Host) -> String {
     let body = match sbom {
         None => p(&format!("no SBOM (tabularium sbom {})", host.name)),
         Some(s) => {
-            let rows: Vec<Vec<String>> = s
+            let rows: Vec<(String, Vec<String>)> = s
                 .components
                 .iter()
                 .map(|c| {
+                    let known = u8::from(!c.licences.is_empty());
                     let lic = if c.licences.is_empty() {
                         "unknown".to_string()
                     } else {
                         c.licences.join(", ")
                     };
-                    vec![esc(&c.name), esc(&c.version), esc(&lic)]
+                    (
+                        format!(" data-licence=\"{known}\""),
+                        vec![esc(&c.name), esc(&c.version), esc(&lic)],
+                    )
                 })
                 .collect();
-            table(
-                "components-table",
-                &[("name", false), ("version", false), ("licence", false)],
-                &rows,
+            format!(
+                "{}\n{}",
+                licence_filters("components-table"),
+                table_attrs(
+                    "components-table",
+                    &[("name", false), ("version", false), ("licence", false)],
+                    &rows,
+                )
             )
         }
     };
