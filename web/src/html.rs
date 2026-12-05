@@ -63,6 +63,36 @@ pub fn when(s: &str) -> String {
     }
 }
 
+/// A sortable table. `head` is `(label, numeric)`; cells are already escaped.
+pub fn table(id: &str, head: &[(&str, bool)], rows: &[Vec<String>]) -> String {
+    let attrs = |numeric: bool| {
+        if numeric {
+            " class=\"num\" data-num"
+        } else {
+            ""
+        }
+    };
+    let ths: String = head
+        .iter()
+        .map(|(label, num)| format!("<th{}>{}</th>", attrs(*num), esc(label)))
+        .collect();
+    let trs: String = rows
+        .iter()
+        .map(|row| {
+            let tds: String = row
+                .iter()
+                .zip(head)
+                .map(|(cell, (_, num))| format!("<td{}>{cell}</td>", attrs(*num)))
+                .collect();
+            format!("<tr>{tds}</tr>\n")
+        })
+        .collect();
+    format!(
+        "<div class=\"scroll\"><table id=\"{}\" data-sortable>\n<thead><tr>{ths}</tr></thead>\n<tbody>\n{trs}</tbody>\n</table></div>",
+        esc(id)
+    )
+}
+
 /// The navigation entry marked as the current page.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Nav {
@@ -132,6 +162,17 @@ mod tests {
         assert_eq!(when("20261205T120000Z"), "2026-12-05 12:00");
         assert_eq!(when("2026-12-05T10:51:07Z"), "2026-12-05 10:51");
         assert_eq!(when("soon"), "?");
+    }
+    #[test]
+    fn table_marks_numeric_columns_and_scrolls() {
+        let t = table(
+            "t",
+            &[("host", false), ("n", true)],
+            &[vec!["a".into(), "1".into()]],
+        );
+        assert!(t.starts_with("<div class=\"scroll\"><table id=\"t\" data-sortable>"));
+        assert!(t.contains("<th class=\"num\" data-num>n</th>"));
+        assert!(t.contains("<tr><td>a</td><td class=\"num\" data-num>1</td></tr>"));
     }
     #[test]
     fn page_links_are_relative_to_its_depth() {

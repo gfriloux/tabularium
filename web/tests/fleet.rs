@@ -1,0 +1,149 @@
+mod common;
+use common::*;
+
+const HOSTS: &str = r#"{"skitarii":{"status":"recorded","inputs":{"nixpkgs":{"status":"behind","days":15,"commits":11301}}}}"#;
+const INPUTS: &str = r#"{"nixpkgs":{"branch":"nixos-unstable","upstream":{"status":"behind","days":15,"commits":11301}}}"#;
+const OTHER: &str =
+    "/nix/store/11111111111111111111111111111111-nixos-system-skitarii-26.11.20261105.f9a75f4";
+
+/// The `<tr>` line of a host, by its link.
+fn row(index: &str, repo: &str, host: &str) -> String {
+    let needle = format!("href=\"host/{repo}/{host}.html\"");
+    index
+        .lines()
+        .find(|l| l.starts_with("<tr") && l.contains(&needle))
+        .unwrap_or_else(|| panic!("no row for {host} in {index}"))
+        .to_string()
+}
+
+fn scanned(f: &Fixture) {
+    f.record("nixos", "skitarii", "20261107T213427Z", C, S);
+    f.freshness("nixos", "20261107T215211Z", MAIN, HOSTS, INPUTS);
+    f.cve(
+        "nixos",
+        "skitarii",
+        "20261108T102706Z",
+        MAIN,
+        &states(S),
+        DEPLOY6,
+        UPDATE0,
+    );
+}
+
+#[test]
+fn one_block_per_repository_with_its_upstream_lag() {
+    let f = Fixture::new();
+    scanned(&f);
+    f.record("infra", "skitarii", "20261107T213427Z", C, S);
+    let index = f.generate().read("index.html");
+    let nixos = index.find("<h2>nixos</h2>").expect("nixos block");
+    let infra = index.find("<h2>infra</h2>").expect("infra block");
+    assert_ne!(nixos, infra);
+    assert!(index.contains(
+        "nixpkgs (nixos-unstable): behind upstream 15 d, 11301 c, checked 2026-11-07 21:52"
+    ));
+    assert!(index.contains("no freshness export"));
+    assert!(index.contains("1 hosts") || index.contains("1 host"));
+}
+
+#[test]
+fn a_scanned_host_shows_its_figures() {
+    let f = Fixture::new();
+    scanned(&f);
+    let index = f.generate().read("index.html");
+    let r = row(&index, "nixos", "skitarii");
+    assert!(
+        r.contains("href=\"host/nixos/skitarii.html#fixed-by-deploy\">6<"),
+        "{r}"
+    );
+    assert!(
+        r.contains("href=\"host/nixos/skitarii.html#fixed-by-update\">0<"),
+        "{r}"
+    );
+    assert!(r.contains("2026-11-08 10:27"), "{r}");
+    assert!(r.contains("2026-11-07"), "{r}");
+    assert!(r.contains("15 d, 11301 c"), "{r}");
+}
+
+#[test]
+fn a_host_never_scanned_shows_question_marks_and_never() {
+    let f = Fixture::new();
+    f.record("nixos", "skitarii", "20261107T213427Z", C, S);
+    f.freshness("nixos", "20261107T215211Z", MAIN, HOSTS, INPUTS);
+    let index = f.generate().read("index.html");
+    let r = row(&index, "nixos", "skitarii");
+    assert_eq!(r.matches(">?<").count(), 3, "{r}");
+    assert!(r.contains("never"), "{r}");
+    assert!(!r.contains(">0<"), "{r}");
+}
+
+#[test]
+fn a_stale_scan_hides_its_figures() {
+    let f = Fixture::new();
+    scanned(&f);
+    f.record("nixos", "skitarii", "20261110T000000Z", "c2", OTHER);
+    let index = f.generate().read("index.html");
+    let r = row(&index, "nixos", "skitarii");
+    assert!(r.contains("stale scan"), "{r}");
+    assert!(!r.contains(">6<"), "{r}");
+    assert!(r.contains("class=\"warn\""), "{r}");
+}
+
+#[test]
+fn main_moved_is_marked() {
+    let f = Fixture::new();
+    f.record("nixos", "skitarii", "20261107T213427Z", C, S);
+    f.freshness(
+        "nixos",
+        "20261107T215211Z",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        HOSTS,
+        INPUTS,
+    );
+    f.cve(
+        "nixos",
+        "skitarii",
+        "20261108T102706Z",
+        MAIN,
+        &states(S),
+        DEPLOY6,
+        UPDATE0,
+    );
+    let index = f.generate().read("index.html");
+    assert!(row(&index, "nixos", "skitarii").contains("[main moved since scan]"));
+}
+
+#[test]
+fn the_same_host_name_in_two_repositories_gives_two_links() {
+    let f = Fixture::new();
+    f.record("nixos", "skitarii", "20261107T213427Z", C, S);
+    f.record("infra", "skitarii", "20261107T213427Z", C, S);
+    let index = f.generate().read("index.html");
+    assert!(index.contains("href=\"host/nixos/skitarii.html\""));
+    assert!(index.contains("href=\"host/infra/skitarii.html\""));
+}
+
+#[test]
+fn sbom_column_has_three_states() {
+    let f = Fixture::new();
+    f.record("nixos", "current", "20261107T213427Z", C, S);
+    f.sbom("nixos", "current", C, COMPONENTS);
+    f.record("nixos", "outdated", "20261101T000000Z", "c1", OTHER);
+    f.sbom("nixos", "outdated", "c1", COMPONENTS);
+    f.record("nixos", "outdated", "20261107T213427Z", C, S);
+    f.record("nixos", "missing", "20261107T213427Z", C, S);
+    let index = f.generate().read("index.html");
+    assert!(row(&index, "nixos", "current").contains(">ok<"));
+    assert!(row(&index, "nixos", "outdated").contains(">outdated<"));
+    let m = row(&index, "nixos", "missing");
+    assert!(m.contains(">missing<") && m.contains("class=\"warn\""));
+}
+
+#[test]
+fn names_with_markup_are_text() {
+    let f = Fixture::new();
+    f.record("nixos", "<b>x", "20261107T213427Z", C, S);
+    let index = f.generate().read("index.html");
+    assert!(!index.contains("<b>x"));
+    assert!(index.contains("&lt;b&gt;x"));
+}

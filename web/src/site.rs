@@ -6,16 +6,24 @@ use crate::html;
 const MARKER: &str = ".tabularium-web";
 
 pub fn generate(store: &Path, out: &Path, explicit_out: bool, now: &str) -> Result<(), String> {
-    for w in crate::store::load(store).warnings {
+    let loaded = crate::store::load(store);
+    for w in &loaded.warnings {
         eprintln!("{w}");
     }
-    let body = "<p>Nothing is recorded yet.</p>\n<p>Record a deployment with: <code>tabularium record &lt;host&gt; -- &lt;deploy command&gt;</code></p>";
-    let index = html::page("Fleet", 0, html::Nav::Fleet, now, body);
+    let (index_path, index) = if loaded.repos.is_empty() {
+        let body = "<p>Nothing is recorded yet.</p>\n<p>Record a deployment with: <code>tabularium record &lt;host&gt; -- &lt;deploy command&gt;</code></p>";
+        (
+            PathBuf::from("index.html"),
+            html::page("Fleet", 0, html::Nav::Fleet, now, body),
+        )
+    } else {
+        crate::pages::fleet::render(&loaded, now)
+    };
     write_site(
         out,
         explicit_out,
         &[
-            (PathBuf::from("index.html"), index.into_bytes()),
+            (index_path, index.into_bytes()),
             (
                 PathBuf::from("style.css"),
                 include_str!("../assets/style.css").as_bytes().to_vec(),
