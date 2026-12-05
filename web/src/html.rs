@@ -102,6 +102,48 @@ pub fn table_attrs(id: &str, head: &[(&str, bool)], rows: &[(String, Vec<String>
     )
 }
 
+/// The controls that filter the rows of `table_id` (a table, or an element holding tables).
+/// Hidden until `site.js` runs: without script they would do nothing.
+pub fn filters(table_id: &str, with_tier: bool, with_severity: bool, with_kernel: bool) -> String {
+    let id = esc(table_id);
+    let mut out = format!(
+        "<form class=\"filters\" hidden>\n\
+<p><label for=\"{id}-q\">search</label><input id=\"{id}-q\" type=\"search\" data-filter-for=\"{id}\"></p>\n"
+    );
+    let select = |name: &str, label: &str, options: &[&str]| {
+        let opts: String = options
+            .iter()
+            .map(|o| format!("<option>{o}</option>"))
+            .collect();
+        format!(
+            "<p><label for=\"{id}-{name}\">{label}</label><select id=\"{id}-{name}\" data-filter=\"{name}\">{opts}</select></p>\n"
+        )
+    };
+    if with_tier {
+        out.push_str(&select(
+            "tier",
+            "tier",
+            &["all", "solid", "triage", "patch"],
+        ));
+    }
+    if with_severity {
+        out.push_str(&select(
+            "severity",
+            "minimum severity",
+            &["any", "4", "7", "9"],
+        ));
+    }
+    if with_kernel {
+        out.push_str(&format!(
+            "<p><input id=\"{id}-kernel\" type=\"checkbox\" data-filter=\"kernel\"><label for=\"{id}-kernel\">show kernel</label></p>\n"
+        ));
+    }
+    out.push_str(&format!(
+        "<p><output id=\"{id}-count\" for=\"{id}-q\" aria-live=\"polite\"></output></p>\n</form>"
+    ));
+    out
+}
+
 /// The navigation entry marked as the current page.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Nav {
@@ -191,6 +233,18 @@ mod tests {
             &[(" data-tier=\"solid\"".to_string(), vec!["x".into()])],
         );
         assert!(t.contains("<tr data-tier=\"solid\"><td>x</td></tr>"));
+    }
+    #[test]
+    fn filters_have_only_the_controls_asked() {
+        let f = filters("t", false, false, true);
+        assert!(f.starts_with("<form class=\"filters\" hidden>"));
+        assert!(f.contains("<label for=\"t-q\">search</label><input id=\"t-q\" type=\"search\" data-filter-for=\"t\">"));
+        assert!(f.contains("<label for=\"t-kernel\">show kernel</label>"));
+        assert!(!f.contains("<select"));
+        let f = filters("t", true, true, false);
+        assert!(f.contains("<label for=\"t-tier\">tier</label><select id=\"t-tier\" data-filter=\"tier\"><option>all</option><option>solid</option><option>triage</option><option>patch</option></select>"));
+        assert!(f.contains("<label for=\"t-severity\">minimum severity</label><select id=\"t-severity\" data-filter=\"severity\"><option>any</option><option>4</option><option>7</option><option>9</option></select>"));
+        assert!(!f.contains("kernel"));
     }
     #[test]
     fn page_links_are_relative_to_its_depth() {

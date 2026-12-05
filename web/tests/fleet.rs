@@ -43,7 +43,8 @@ fn one_block_per_repository_with_its_upstream_lag() {
         "nixpkgs (nixos-unstable): behind upstream 15 d, 11301 c, checked 2026-11-07 21:52"
     ));
     assert!(index.contains("no freshness export"));
-    assert!(index.contains("1 hosts") || index.contains("1 host"));
+    assert!(index.contains("<p>1 host</p>"), "{index}");
+    assert!(!index.contains("1 hosts"), "{index}");
 }
 
 #[test]

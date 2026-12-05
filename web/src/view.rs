@@ -175,6 +175,23 @@ pub fn severity_text(s: Option<f64>) -> String {
     s.map_or("-".to_string(), |v| format!("{v:.1}"))
 }
 
+/// The severity as a table cell: the number, in the colour of its level (none when unknown).
+pub fn severity_html(s: Option<f64>) -> String {
+    match s {
+        None => severity_text(s),
+        Some(v) => {
+            let level = if v >= 7.0 {
+                "high"
+            } else if v >= 4.0 {
+                "mid"
+            } else {
+                "low"
+            };
+            format!("<span class=\"sev-{level}\">{}</span>", severity_text(s))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use crate::cross::{cover, coverage, cve_index, Cover, Coverage, CveEntry, Outcome};
-use crate::html::{esc, page, slug, table, table_attrs, Nav};
+use crate::html::{esc, filters, page, slug, table, table_attrs, Nav};
 use crate::model::*;
 use crate::view::*;
 
@@ -101,13 +101,13 @@ fn list(entries: &[CveEntry], cov: &Coverage) -> String {
                 }
             };
             (
-                if kernel {
-                    " data-kernel".to_string()
-                } else {
-                    String::new()
-                },
+                format!(
+                    "{} data-severity=\"{}\"",
+                    if kernel { " data-kernel" } else { "" },
+                    esc(&severity_text(e.severity))
+                ),
                 vec![
-                    esc(&severity_text(e.severity)),
+                    severity_html(e.severity),
                     link(&format!("{}.html", slug(&e.id)), &e.id),
                     esc(&e.packages.join(", ")),
                     hosts.len().to_string(),
@@ -117,7 +117,11 @@ fn list(entries: &[CveEntry], cov: &Coverage) -> String {
             )
         })
         .collect();
-    format!("{line}\n{}", table_attrs("cves", &LIST_HEAD, &rows))
+    format!(
+        "{line}\n{}\n{}",
+        filters("cves", false, true, true),
+        table_attrs("cves", &LIST_HEAD, &rows)
+    )
 }
 
 fn detail(store: &Store, e: &CveEntry, cov: &Coverage) -> String {
@@ -138,7 +142,7 @@ fn detail(store: &Store, e: &CveEntry, cov: &Coverage) -> String {
     };
     let items = [
         ("CVE", esc(&e.id)),
-        ("severity", esc(&severity_text(e.severity))),
+        ("severity", severity_html(e.severity)),
         ("packages", esc(&e.packages.join(", "))),
         ("NVD", nvd),
         (

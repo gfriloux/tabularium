@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::path::PathBuf;
 
-use crate::html::{esc, page, table, table_attrs, when, Nav};
+use crate::html::{esc, filters, page, table, table_attrs, when, Nav};
 use crate::model::*;
 use crate::view::*;
 
@@ -147,7 +147,7 @@ fn cve_row(c: &Cve, tier: &str, sources: &str) -> (String, Vec<String>) {
             esc(&sev)
         ),
         vec![
-            esc(&sev),
+            severity_html(c.severity),
             format!(
                 "<a href=\"{UP}{}\">{}</a>",
                 esc(&cve_href(&c.id)),
@@ -240,6 +240,7 @@ fn cve_section(host: &Host) -> String {
             host.name
         )),
         (ScanStatus::Scanned, Some(scan)) => [
+            filters("cve", true, true, false),
             current(scan),
             fixed(
                 "fixed by deploy",

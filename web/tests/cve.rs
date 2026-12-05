@@ -223,7 +223,10 @@ fn kernel_entries_show_a_dash() {
     let site = f.generate();
     let list = site.read(LIST);
     let l = row(&list, "href=\"CVE-2026-3.html\"");
-    assert!(l.starts_with("<tr data-kernel>"), "{l}");
+    assert!(
+        l.starts_with("<tr data-kernel data-severity=\"6.0\">"),
+        "{l}"
+    );
     assert!(
         l.ends_with("<td class=\"num\" data-num>-</td><td class=\"num\" data-num>-</td></tr>"),
         "{l}"

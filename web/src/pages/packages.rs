@@ -77,7 +77,7 @@ fn body(store: &Store) -> String {
         .map(|r| r.iter().map(|c| esc(c)).collect())
         .collect();
     format!(
-        "{line}\n<p><label for=\"q\">package</label><input id=\"q\" type=\"search\" data-filter-for=\"packages\"></p>\n{}",
+        "{line}\n<form class=\"filters\" hidden>\n<p><label for=\"q\">package</label><input id=\"q\" type=\"search\" data-filter-for=\"packages\"></p>\n<p><output id=\"q-count\" for=\"q\" aria-live=\"polite\"></output></p>\n</form>\n{}",
         table("packages", &HEAD, &rows)
     )
 }
