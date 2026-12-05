@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 const MARKER: &str = ".tabularium-web";
 
@@ -33,6 +33,20 @@ fn display_time(now: &str) -> String {
 }
 
 pub fn write_site(out: &Path, check_git: bool, files: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {
+    // `Path` drops a trailing `.`, so `<dir>/.` would pass as `<dir>`.
+    let dot_last = out
+        .as_os_str()
+        .as_encoded_bytes()
+        .rsplit(|b| *b == b'/')
+        .next()
+        == Some(b".");
+    if dot_last || out.file_name().is_none() || out.components().any(|c| c == Component::ParentDir)
+    {
+        return Err(format!(
+            "tabularium: {} is not a usable output directory (needs a final name and no `..`)",
+            out.display()
+        ));
+    }
     let out = if out.is_absolute() {
         out.to_path_buf()
     } else {

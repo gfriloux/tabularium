@@ -59,3 +59,31 @@ fn refuses_a_file_as_output() {
     assert_eq!(f.generate_to(&out).status.code(), Some(1));
     assert_eq!(std::fs::read_to_string(&out).unwrap(), "x");
 }
+
+#[test]
+fn refuses_an_output_without_a_final_name() {
+    let f = Fixture::new();
+    let parent = f.store().parent().unwrap().to_path_buf();
+    let before = std::fs::read_dir(&parent).unwrap().count();
+    for out in [
+        f.store().join("sub").join(".."),
+        f.store().join("."),
+        "/".into(),
+    ] {
+        let run = f.generate_to(&out);
+        assert_eq!(run.status.code(), Some(1), "{}", out.display());
+        assert!(String::from_utf8_lossy(&run.stderr).starts_with("tabularium: "));
+    }
+    assert_eq!(std::fs::read_dir(&parent).unwrap().count(), before);
+    assert!(!f.store().join("index.html").exists());
+}
+
+#[test]
+fn refuses_a_parent_component_in_the_output() {
+    let f = Fixture::new();
+    std::fs::create_dir_all(f.store().join("a")).unwrap();
+    let run = f.generate_to(&f.store().join("a/../site"));
+    assert_eq!(run.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&run.stderr).contains("tabularium: "));
+    assert!(!f.store().join("site").exists());
+}
