@@ -118,6 +118,14 @@ in {
     jq -e '.predicate.states.deployed.status == "skipped" and (.predicate.states.deployed.reason | test("dirty"))' $export_file
   '';
 
+  cve_clean_absent_no_build = mkCve "cve-clean-absent-no-build" ''
+    tabularium record clochette -- true
+    FAKE_NIX_MISSING=1 FAKE_NIX_TO_BUILD=12 tabularium cve clochette --no-build >stdout 2>err
+    grep -q 'deployed: 12 derivations to build' err
+    jq -e '.predicate.states.deployed == {status: "skipped", reason: "needs a local build of 12 derivations"}' $export_file
+    test ! -e $TMPDIR/vulnxscan.log
+  '';
+
   cve_no_record = mkCve "cve-no-record" ''
     tabularium record RogueLeader -- true
     set +e

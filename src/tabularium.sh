@@ -31,6 +31,12 @@ nar_sha256() {
   printf '%s' "${nar_hash#sha256-}" | base64 -d | od -An -tx1 | tr -d ' \n'
 }
 
+# nix path-info exits 0 for a path missing from the store and reports it as null.
+in_store() {
+  nix path-info --json --json-format 2 "$1" 2>/dev/null |
+    jq -e --arg p "${1#/nix/store/}" '.info[$p] != null' >/dev/null
+}
+
 # Written aside then hard-linked: the file appears whole or not at all, and ln
 # refuses to replace one written meanwhile.
 write_new() {
@@ -381,7 +387,7 @@ sbom() {
     exit 5
   fi
   # bombon reads the runtime closure: a missing toplevel means building the host.
-  if [ "$build" = false ] && ! nix path-info --json --json-format 2 "$subject" >/dev/null 2>&1; then
+  if [ "$build" = false ] && ! in_store "$subject"; then
     echo "tabularium: $subject is not in the local store; rerun with --build to build it" >&2
     exit 6
   fi
@@ -503,7 +509,7 @@ cve() {
   # from the commit when the tree was clean.
   local deployed deployed_config=""
   [ "$dirty" != false ] || deployed_config="git+file://$PWD?rev=$commit#$attr"
-  if nix path-info --json --json-format 2 "$subject" >/dev/null 2>&1; then
+  if in_store "$subject"; then
     deployed=$(cve_state deployed "$subject" "$deployed_config" "$no_build")
   elif [ "$dirty" = false ]; then
     deployed=$(cve_state deployed "$deployed_config.config.system.build.toplevel" "$deployed_config" "$no_build")
