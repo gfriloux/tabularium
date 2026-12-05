@@ -582,6 +582,26 @@ newest() {
   find "$1" -maxdepth 1 -name '*.json' | sort | tail -n 1
 }
 
+# Export of a host that status shows: the newest one scanned on <subject> with
+# a comparison to show, else the newest. A scan that only found derivations to
+# build must not hide the last one that compared something.
+usable_cve() {
+  local dir=$1 subject=$2 f
+  [ -d "$dir" ] || return 0
+  if [ -n "$subject" ]; then
+    while IFS= read -r f; do
+      if jq -e --arg s "$subject" '.predicate
+          | .states.deployed.toplevel == $s
+            and ([.comparisons[]?.status] | map(select(. != null and . != "unavailable")) | length > 0)' \
+        "$f" >/dev/null 2>&1; then
+        printf '%s\n' "$f"
+        return 0
+      fi
+    done < <(find "$dir" -maxdepth 1 -name '*.json' | sort -r)
+  fi
+  newest "$dir"
+}
+
 # Exactly one JSON object from a file, or null (with a warning) for anything
 # else: status_input pairs keys and documents, one line each.
 read_export() {
@@ -596,10 +616,10 @@ read_export() {
   fi
 }
 
-# Newest exports of the store, as one document for status.jq. Exports are
+# Exports of the store that status shows, as one document for status.jq. Exports are
 # streamed on stdin as (key, document) pairs: they are too large for arguments.
 status_input() {
-  local dir main freshness host
+  local dir main freshness host record subject
   dir=$(store)
   main=$(git rev-parse -q --verify 'refs/heads/main^{commit}' 2>/dev/null) || main=""
   freshness=$(read_export "$(newest "$dir/freshness")")
@@ -610,10 +630,13 @@ status_input() {
       [ ! -d "$dir/deployments" ] || find "$dir/deployments" -mindepth 1 -maxdepth 1 -type d -printf '%f\n'
       jq -r '.predicate.hosts // {} | keys[]' <<<"$freshness" 2>/dev/null || true
     } | sort -u); do
+      record=$(latest_record "$host")
+      subject=""
+      [ -z "$record" ] || subject=$(jq -r '.subject[0].name // empty' "$record" 2>/dev/null) || subject=""
       jq -nc --arg h "$host" '{kind: "record", host: $h}'
-      read_export "$(latest_record "$host")"
+      read_export "$record"
       jq -nc --arg h "$host" '{kind: "cve", host: $h}'
-      read_export "$(newest "$dir/cve/$host")"
+      read_export "$(usable_cve "$dir/cve/$host" "$subject")"
     done
   } | jq -nc --arg main "$main" '
     [inputs] as $s
