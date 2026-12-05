@@ -1,6 +1,4 @@
-#[allow(dead_code)] // helpers used by the pages of later tasks
-mod html;
-mod site;
+use tabularium_web::site;
 
 use std::path::PathBuf;
 use std::process::exit;

@@ -6,7 +6,9 @@ use crate::html;
 const MARKER: &str = ".tabularium-web";
 
 pub fn generate(store: &Path, out: &Path, explicit_out: bool, now: &str) -> Result<(), String> {
-    let _ = store;
+    for w in crate::store::load(store).warnings {
+        eprintln!("{w}");
+    }
     let body = "<p>Nothing is recorded yet.</p>\n<p>Record a deployment with: <code>tabularium record &lt;host&gt; -- &lt;deploy command&gt;</code></p>";
     let index = html::page("Fleet", 0, html::Nav::Fleet, now, body);
     write_site(
