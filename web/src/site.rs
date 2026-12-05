@@ -20,8 +20,10 @@ pub fn generate(store: &Path, out: &Path, explicit_out: bool, now: &str) -> Resu
         crate::pages::fleet::render(&loaded, now)
     };
     let hosts = crate::pages::host::render(&loaded, now);
+    let cves = crate::pages::cve::render(&loaded, now);
     let mut files: Vec<(PathBuf, Vec<u8>)> = vec![(index_path, index.into_bytes())];
     files.extend(hosts.into_iter().map(|(p, h)| (p, h.into_bytes())));
+    files.extend(cves.into_iter().map(|(p, h)| (p, h.into_bytes())));
     files.extend([
         (
             PathBuf::from("style.css"),
