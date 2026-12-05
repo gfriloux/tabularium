@@ -147,3 +147,49 @@ fn names_with_markup_are_text() {
     assert!(!index.contains("<b>x"));
     assert!(index.contains("&lt;b&gt;x"));
 }
+
+#[test]
+fn a_scanned_deployed_state_shows_its_cves_when_comparisons_are_unavailable() {
+    let f = Fixture::new();
+    f.record("nixos", "skitarii", "20261107T213427Z", C, S);
+    let states = format!(
+        r#"{{"deployed":{{"status":"scanned","toplevel":"{S}","cves":[{{"id":"CVE-2026-1","package":"bind","version":"1.0","severity":"7.5","sources":["a","b"]}},{{"id":"CVE-2026-2","package":"zlib","version":"1.0","severity":"5.0","sources":["a"]}},{{"id":"CVE-2026-3","package":"linux","version":"6.18","severity":"6.0","sources":["a"]}}]}},"main":{{"status":"scanned"}},"update":{{"status":"scanned"}}}}"#
+    );
+    let un = r#"{"status":"unavailable"}"#;
+    f.cve(
+        "nixos",
+        "skitarii",
+        "20261108T102706Z",
+        MAIN,
+        &states,
+        un,
+        un,
+    );
+    let index = f.generate().read("index.html");
+    let r = row(&index, "nixos", "skitarii");
+    assert!(r.contains("skitarii.html#current\">2<"), "{r}");
+    assert_eq!(r.matches("data-num>?<").count(), 2, "{r}");
+    assert!(!r.contains("stale scan") && !r.contains("never"), "{r}");
+}
+
+#[test]
+fn a_skipped_deployed_state_is_unavailable_not_stale() {
+    let f = Fixture::new();
+    f.record("nixos", "skitarii", "20261107T213427Z", C, S);
+    let states = r#"{"deployed":{"status":"skipped","reason":"needs a local build of 3 derivations"},"main":{"status":"scanned"},"update":{"status":"scanned"}}"#;
+    let un = r#"{"status":"unavailable"}"#;
+    f.cve(
+        "nixos",
+        "skitarii",
+        "20261108T102706Z",
+        MAIN,
+        states,
+        un,
+        un,
+    );
+    let index = f.generate().read("index.html");
+    let r = row(&index, "nixos", "skitarii");
+    assert_eq!(r.matches("data-num>?<").count(), 3, "{r}");
+    assert!(!r.contains("stale scan") && !r.contains("never"), "{r}");
+    assert!(r.contains("2026-11-08 10:27"), "{r}");
+}
