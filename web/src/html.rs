@@ -65,6 +65,15 @@ pub fn when(s: &str) -> String {
 
 /// A sortable table. `head` is `(label, numeric)`; cells are already escaped.
 pub fn table(id: &str, head: &[(&str, bool)], rows: &[Vec<String>]) -> String {
+    let rows: Vec<(String, Vec<String>)> = rows
+        .iter()
+        .map(|cells| (String::new(), cells.clone()))
+        .collect();
+    table_attrs(id, head, &rows)
+}
+
+/// Like `table`, with attributes on each row (`attrs` is raw, e.g. ` data-tier="solid"`).
+pub fn table_attrs(id: &str, head: &[(&str, bool)], rows: &[(String, Vec<String>)]) -> String {
     let attrs = |numeric: bool| {
         if numeric {
             " class=\"num\" data-num"
@@ -78,13 +87,13 @@ pub fn table(id: &str, head: &[(&str, bool)], rows: &[Vec<String>]) -> String {
         .collect();
     let trs: String = rows
         .iter()
-        .map(|row| {
+        .map(|(row_attrs, row)| {
             let tds: String = row
                 .iter()
                 .zip(head)
                 .map(|(cell, (_, num))| format!("<td{}>{cell}</td>", attrs(*num)))
                 .collect();
-            format!("<tr>{tds}</tr>\n")
+            format!("<tr{row_attrs}>{tds}</tr>\n")
         })
         .collect();
     format!(
@@ -173,6 +182,15 @@ mod tests {
         assert!(t.starts_with("<div class=\"scroll\"><table id=\"t\" data-sortable>"));
         assert!(t.contains("<th class=\"num\" data-num>n</th>"));
         assert!(t.contains("<tr><td>a</td><td class=\"num\" data-num>1</td></tr>"));
+    }
+    #[test]
+    fn table_attrs_puts_attributes_on_rows() {
+        let t = table_attrs(
+            "t",
+            &[("a", false)],
+            &[(" data-tier=\"solid\"".to_string(), vec!["x".into()])],
+        );
+        assert!(t.contains("<tr data-tier=\"solid\"><td>x</td></tr>"));
     }
     #[test]
     fn page_links_are_relative_to_its_depth() {

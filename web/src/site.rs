@@ -19,21 +19,20 @@ pub fn generate(store: &Path, out: &Path, explicit_out: bool, now: &str) -> Resu
     } else {
         crate::pages::fleet::render(&loaded, now)
     };
-    write_site(
-        out,
-        explicit_out,
-        &[
-            (index_path, index.into_bytes()),
-            (
-                PathBuf::from("style.css"),
-                include_str!("../assets/style.css").as_bytes().to_vec(),
-            ),
-            (
-                PathBuf::from("site.js"),
-                include_str!("../assets/site.js").as_bytes().to_vec(),
-            ),
-        ],
-    )
+    let hosts = crate::pages::host::render(&loaded, now);
+    let mut files: Vec<(PathBuf, Vec<u8>)> = vec![(index_path, index.into_bytes())];
+    files.extend(hosts.into_iter().map(|(p, h)| (p, h.into_bytes())));
+    files.extend([
+        (
+            PathBuf::from("style.css"),
+            include_str!("../assets/style.css").as_bytes().to_vec(),
+        ),
+        (
+            PathBuf::from("site.js"),
+            include_str!("../assets/site.js").as_bytes().to_vec(),
+        ),
+    ]);
+    write_site(out, explicit_out, &files)
 }
 
 pub fn write_site(out: &Path, check_git: bool, files: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {

@@ -140,6 +140,26 @@ pub fn host_href(repo: &str, host: &str) -> String {
     format!("host/{}/{h}.html", crate::html::slug(repo))
 }
 
+/// Path of a CVE page relative to the site root.
+pub fn cve_href(id: &str) -> String {
+    format!("cve/{}.html", crate::html::slug(id))
+}
+
+/// Path of a cached SBOM relative to the site root.
+pub fn sbom_href(repo: &str, host: &str, commit: &str) -> String {
+    use crate::html::slug;
+    format!(
+        "sbom/{}/{}/{}.cdx.json",
+        slug(repo),
+        slug(host),
+        slug(commit)
+    )
+}
+
+pub fn severity_text(s: Option<f64>) -> String {
+    s.map_or("-".to_string(), |v| format!("{v:.1}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,6 +240,19 @@ mod tests {
         let (mut repo, host) = repo_host("2026-11-07T21:52:11Z");
         repo.freshness = None;
         assert_eq!(behind_main(&repo, &host), "?");
+    }
+
+    #[test]
+    fn severity_text_has_one_decimal_or_a_dash() {
+        assert_eq!(severity_text(Some(8.1)), "8.1");
+        assert_eq!(severity_text(Some(9.0)), "9.0");
+        assert_eq!(severity_text(None), "-");
+    }
+
+    #[test]
+    fn hrefs_are_slugged() {
+        assert_eq!(cve_href("../x"), "cve/_._x.html");
+        assert_eq!(sbom_href("nixos", "h", "abc"), "sbom/nixos/h/abc.cdx.json");
     }
 
     #[test]
