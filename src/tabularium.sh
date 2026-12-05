@@ -9,6 +9,7 @@ usage: tabularium record <host> [--allow-dirty] -- <command...>
        tabularium sbom <host> [--build]
        tabularium cve <host> [--no-build] [--osv]
        tabularium status [<host>]
+       tabularium web [--out <dir>]
 USAGE
   exit 64
 }
@@ -689,6 +690,10 @@ case "${1:-}" in
   status)
     shift
     status "$@"
+    ;;
+  web)
+    shift
+    exec tabularium-web --store "${TABULARIUM_STORE:-$HOME/.tabularium}" "$@"
     ;;
   *) usage ;;
 esac

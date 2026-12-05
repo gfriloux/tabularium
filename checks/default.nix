@@ -1,10 +1,12 @@
 {
   pkgs,
   tabularium,
+  tabulariumWeb,
   seals,
   src,
 }:
 {
+  web_crate = tabulariumWeb;
   nix = seals.nix src;
   gitleaks = seals.gitleaks src;
   markdown = seals.markdown {
