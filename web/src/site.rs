@@ -1,35 +1,29 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use crate::html;
+
 const MARKER: &str = ".tabularium-web";
 
 pub fn generate(store: &Path, out: &Path, explicit_out: bool, now: &str) -> Result<(), String> {
     let _ = store;
-    let index = format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>tabularium</title>\n</head>\n<body>\n<h1>Nothing is recorded yet</h1>\n<p>Record a deployment with: <code>tabularium record &lt;host&gt; -- &lt;deploy command&gt;</code></p>\n<p>generated {}</p>\n</body>\n</html>\n",
-        display_time(now)
-    );
+    let body = "<p>Nothing is recorded yet.</p>\n<p>Record a deployment with: <code>tabularium record &lt;host&gt; -- &lt;deploy command&gt;</code></p>";
+    let index = html::page("Fleet", 0, html::Nav::Fleet, now, body);
     write_site(
         out,
         explicit_out,
-        &[(PathBuf::from("index.html"), index.into_bytes())],
+        &[
+            (PathBuf::from("index.html"), index.into_bytes()),
+            (
+                PathBuf::from("style.css"),
+                include_str!("../assets/style.css").as_bytes().to_vec(),
+            ),
+            (
+                PathBuf::from("site.js"),
+                include_str!("../assets/site.js").as_bytes().to_vec(),
+            ),
+        ],
     )
-}
-
-/// `20261205T120000Z` -> `2026-12-05 12:00`.
-fn display_time(now: &str) -> String {
-    if now.len() >= 13 && now.is_ascii() {
-        format!(
-            "{}-{}-{} {}:{}",
-            &now[0..4],
-            &now[4..6],
-            &now[6..8],
-            &now[9..11],
-            &now[11..13]
-        )
-    } else {
-        now.to_string()
-    }
 }
 
 pub fn write_site(out: &Path, check_git: bool, files: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {

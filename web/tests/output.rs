@@ -87,3 +87,12 @@ fn refuses_a_parent_component_in_the_output() {
     assert!(String::from_utf8_lossy(&run.stderr).contains("tabularium: "));
     assert!(!f.store().join("site").exists());
 }
+
+#[test]
+fn assets_are_written_and_nothing_is_remote() {
+    let site = Fixture::new().generate();
+    assert!(site.exists("style.css") && site.exists("site.js"));
+    let index = site.read("index.html");
+    assert!(!index.contains("http://") && !index.contains("https://"));
+    assert!(index.contains(r#"aria-current="page""#));
+}

@@ -1,0 +1,144 @@
+//! HTML escaping, file-name slugs and the shell shared by every page.
+
+/// Escapes text for element content and quoted attribute values.
+pub fn esc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// A file name that cannot leave the site: `[A-Za-z0-9._-]`, never a leading `.`.
+pub fn slug(s: &str) -> String {
+    if s.is_empty() {
+        return "_".to_string();
+    }
+    s.chars()
+        .enumerate()
+        .map(|(i, c)| match c {
+            '.' if i == 0 => '_',
+            'A'..='Z' | 'a'..='z' | '0'..='9' | '.' | '_' | '-' => c,
+            _ => '_',
+        })
+        .collect()
+}
+
+/// `20261205T120000Z` or `2026-12-05T12:00:00Z` -> `2026-12-05 12:00`, else `?`.
+pub fn when(s: &str) -> String {
+    let b = s.as_bytes();
+    let digits =
+        |r: std::ops::Range<usize>| b.get(r).is_some_and(|d| d.iter().all(u8::is_ascii_digit));
+    let at = |i: usize, c: u8| b.get(i) == Some(&c);
+    if s.len() == 16 && at(8, b'T') && at(15, b'Z') && digits(0..8) && digits(9..15) {
+        format!(
+            "{}-{}-{} {}:{}",
+            &s[0..4],
+            &s[4..6],
+            &s[6..8],
+            &s[9..11],
+            &s[11..13]
+        )
+    } else if s.len() >= 16
+        && at(4, b'-')
+        && at(7, b'-')
+        && at(10, b'T')
+        && at(13, b':')
+        && digits(0..4)
+        && digits(5..7)
+        && digits(8..10)
+        && digits(11..13)
+        && digits(14..16)
+    {
+        format!("{} {}", &s[0..10], &s[11..16])
+    } else {
+        "?".to_string()
+    }
+}
+
+/// The navigation entry marked as the current page.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Nav {
+    Fleet,
+    Cve,
+    Packages,
+    Sbom,
+    None,
+}
+
+/// A complete page. `depth` is the number of directories between the page and the site root.
+pub fn page(title: &str, depth: usize, active: Nav, now: &str, body: &str) -> String {
+    let root = "../".repeat(depth);
+    let links = [
+        (Nav::Fleet, "index.html", "Fleet"),
+        (Nav::Cve, "cve/index.html", "CVE"),
+        (Nav::Packages, "packages.html", "Packages"),
+        (Nav::Sbom, "sbom.html", "SBOM"),
+    ]
+    .iter()
+    .map(|(nav, href, label)| {
+        let current = if *nav == active {
+            " aria-current=\"page\""
+        } else {
+            ""
+        };
+        format!("<a href=\"{root}{href}\"{current}>{label}</a>")
+    })
+    .collect::<Vec<_>>()
+    .join("\n");
+    let title = esc(title);
+    format!(
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+<title>{title} · tabularium</title>\n\
+<link rel=\"stylesheet\" href=\"{root}style.css\">\n\
+<script src=\"{root}site.js\" defer></script>\n</head>\n<body>\n\
+<a class=\"skip\" href=\"#main\">Skip to content</a>\n\
+<header>\n<nav aria-label=\"Main\">\n{links}\n</nav>\n</header>\n\
+<main id=\"main\">\n<h1>{title}</h1>\n{body}\n</main>\n\
+<footer>generated {} UTC</footer>\n</body>\n</html>\n",
+        when(now)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn esc_escapes_markup() {
+        assert_eq!(esc(r#"a<b>&"c'"#), "a&lt;b&gt;&amp;&quot;c&#39;");
+    }
+    #[test]
+    fn slug_keeps_safe_names() {
+        assert_eq!(slug("CVE-2026-94300"), "CVE-2026-94300");
+    }
+    #[test]
+    fn slug_cannot_leave_the_site() {
+        assert_eq!(slug("../x"), "_._x");
+        assert_eq!(slug("a/b c"), "a_b_c");
+        assert_eq!(slug(""), "_");
+        assert_eq!(slug(".git"), "_git");
+    }
+    #[test]
+    fn when_reads_both_formats() {
+        assert_eq!(when("20261205T120000Z"), "2026-12-05 12:00");
+        assert_eq!(when("2026-12-05T10:51:07Z"), "2026-12-05 10:51");
+        assert_eq!(when("soon"), "?");
+    }
+    #[test]
+    fn page_links_are_relative_to_its_depth() {
+        let p = page("skitarii", 2, Nav::None, "20261205T120000Z", "<p>x</p>");
+        assert!(p.contains(r#"href="../../style.css""#));
+        assert!(p.contains(r#"href="../../cve/index.html""#));
+        assert!(p.contains("<title>skitarii · tabularium</title>"));
+        assert!(p.contains(r#"<html lang="en">"#));
+    }
+}

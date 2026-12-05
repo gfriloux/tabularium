@@ -1,3 +1,5 @@
+#[allow(dead_code)] // helpers used by the pages of later tasks
+mod html;
 mod site;
 
 use std::path::PathBuf;
