@@ -52,9 +52,9 @@ default branch, `main`.
 | Case | Site | `status` |
 |---|---|---|
 | Newest record unreadable | Shows the older record | `never` |
-| Newest cve export unreadable, no usable one | Falls back to an older readable export | `?` |
-| cve export whose predicate is not an object | Skipped | Not guarded |
-| Freshness host entry without nixpkgs lag | `?` | `stale` |
+| Newest cve export unreadable, no usable one | Falls back to an older readable export | `?` figures, scanned `never` |
+| cve export whose predicate is not an object | Skipped | `null` predicate: `never`; string, number or array: jq error, `status` fails |
+| Freshness host entry without nixpkgs lag, export older than the deploy | `?` | `stale` (both show `?` when the export is newer) |
 | `[+N uncertain]` | Not on the fleet page | Shown |
 | `main moved since scan` | Compares with the freshness export | Compares with the local `main` |
 
