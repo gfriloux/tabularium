@@ -92,6 +92,29 @@ pub fn coverage(store: &Store) -> Coverage {
     c
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SbomCoverage {
+    pub current: usize,
+    pub outdated: usize,
+    pub missing: usize,
+}
+
+pub fn sbom_coverage(store: &Store) -> SbomCoverage {
+    let mut c = SbomCoverage {
+        current: 0,
+        outdated: 0,
+        missing: 0,
+    };
+    for host in store.repos.iter().flat_map(|r| &r.hosts) {
+        match sbom_status(host) {
+            SbomStatus::Current(_) => c.current += 1,
+            SbomStatus::Outdated(..) => c.outdated += 1,
+            SbomStatus::Missing => c.missing += 1,
+        }
+    }
+    c
+}
+
 fn listed(list: &[Cve], c: &Cve) -> bool {
     list.iter().any(|x| x.id == c.id && x.package == c.package)
 }

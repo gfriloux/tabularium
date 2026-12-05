@@ -135,6 +135,21 @@ pub fn sbom_status(host: &Host) -> SbomStatus<'_> {
         .unwrap_or(SbomStatus::Missing)
 }
 
+/// `2026-11-07` of a deployment time, `?` when unreadable.
+pub fn day(deployed_at: &str) -> String {
+    crate::html::when(deployed_at).chars().take(10).collect()
+}
+
+/// The SBOM a host is searched by, the deployment it belongs to, and whether that one is
+/// an earlier deployment.
+pub fn sbom_owner(host: &Host) -> Option<(&Sbom, &Record, bool)> {
+    match sbom_status(host) {
+        SbomStatus::Current(s) => host.records.first().map(|r| (s, r, false)),
+        SbomStatus::Outdated(s, r) => Some((s, r, true)),
+        SbomStatus::Missing => None,
+    }
+}
+
 pub fn host_href(repo: &str, host: &str) -> String {
     let h = crate::html::slug(host);
     format!("host/{}/{h}.html", crate::html::slug(repo))

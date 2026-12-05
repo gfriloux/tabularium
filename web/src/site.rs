@@ -21,9 +21,17 @@ pub fn generate(store: &Path, out: &Path, explicit_out: bool, now: &str) -> Resu
     };
     let hosts = crate::pages::host::render(&loaded, now);
     let cves = crate::pages::cve::render(&loaded, now);
+    let packages = crate::pages::packages::render(&loaded, now);
+    let sbom = crate::pages::sbom::render(&loaded, now);
     let mut files: Vec<(PathBuf, Vec<u8>)> = vec![(index_path, index.into_bytes())];
     files.extend(hosts.into_iter().map(|(p, h)| (p, h.into_bytes())));
     files.extend(cves.into_iter().map(|(p, h)| (p, h.into_bytes())));
+    files.extend(
+        [packages, sbom]
+            .into_iter()
+            .map(|(p, h)| (p, h.into_bytes())),
+    );
+    files.extend(sbom_copies(&loaded));
     files.extend([
         (
             PathBuf::from("style.css"),
@@ -35,6 +43,30 @@ pub fn generate(store: &Path, out: &Path, explicit_out: bool, now: &str) -> Resu
         ),
     ]);
     write_site(out, explicit_out, &files)
+}
+
+/// Every SBOM attached to a record, unchanged, where `view::sbom_href` points.
+fn sbom_copies(store: &crate::model::Store) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut files = Vec::new();
+    for repo in &store.repos {
+        for host in &repo.hosts {
+            for sbom in host.records.iter().filter_map(|r| r.sbom.as_ref()) {
+                let rel =
+                    PathBuf::from(crate::view::sbom_href(&repo.name, &host.name, &sbom.commit));
+                if !seen.insert(rel.clone()) {
+                    continue;
+                }
+                match fs::read(&sbom.path) {
+                    Ok(bytes) => files.push((rel, bytes)),
+                    Err(_) => {
+                        eprintln!("tabularium: {} is unreadable, skipped", sbom.path.display())
+                    }
+                }
+            }
+        }
+    }
+    files
 }
 
 pub fn write_site(out: &Path, check_git: bool, files: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {
