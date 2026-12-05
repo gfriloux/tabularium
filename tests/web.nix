@@ -36,17 +36,31 @@ in {
 
     tabularium status >status
     tabularium web --out $TMPDIR/site >/dev/null
-    # One <tr> per line, to read the row of a host.
-    row() { tr -d '\n' <$TMPDIR/site/index.html | sed 's/<tr/\n<tr/g' | grep "host/nixos/$1.html"; }
+    # cell <host> <n>: text of the n-th cell of the host's fleet row, tags removed
+    # (1 host, 2 deployed, 3 behind main, 4 CVE, 5 fixed by deploy, 6 fixed by update, 7 scanned, 8 SBOM).
+    cell() {
+      tr -d '\n' <$TMPDIR/site/index.html | sed 's/<tr/\n<tr/g' | grep "host/nixos/$1.html" \
+        | sed 's/<\/tr>.*//' | awk -v n="$(($2 + 1))" 'BEGIN { RS = "<td" } NR == n' | sed 's/^[^>]*>//; s/<[^>]*>//g'
+    }
+    same() { test "$(cell "$1" "$2")" = "$3" || { echo "$1 cell $2: '$(cell "$1" "$2")', expected '$3'" >&2; exit 1; }; }
 
     grep -Eq '^skitarii .* 6 \(5 triage, 1 patch\) +0 +2026-11-08 10:27$' status
-    row skitarii | grep -q '>6<'
-    row skitarii | grep -q '2026-11-08 10:27'
+    same skitarii 5 6
+    same skitarii 6 0
+    case "$(cell skitarii 7)" in '2026-11-08 10:27'*) ;; *) echo "skitarii scanned: $(cell skitarii 7)" >&2; exit 1 ;; esac
+
     grep -Eq '^RogueLeader .*stale \(redeployed since\)' status
-    row RogueLeader | grep -q 'stale scan'
-    ! row RogueLeader | grep -q '>6<'
+    same RogueLeader 5 'stale scan'
+    same RogueLeader 6 -
+    for n in 1 2 3 4 5 6 7 8; do
+      if test "$(cell RogueLeader $n)" = 6; then echo "stale scan shown as current" >&2; exit 1; fi
+    done
+
     grep -Eq '^clochette .* never$' status
-    row clochette | grep -q 'never'
+    same clochette 7 never
+    same clochette 4 '?'
+    same clochette 5 '?'
+    same clochette 6 '?'
   '';
 
   web_usage = mkWeb "web-usage" ''
