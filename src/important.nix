@@ -24,7 +24,13 @@ system: let
     else null;
 
   # Renamed options abort when read, which tryEval cannot catch; they are invisible.
-  renamed = ns: n: try (options.${ns}.${n}.enable.visible or true) == false;
+  # A whole renamed module is itself an invisible option, and traces when read.
+  renamed = ns: n: let
+    o = try (options.${ns}.${n} or {});
+  in
+    try (o.enable.visible or true)
+    == false
+    || (try (o._type or "") == "option" && try (o.visible or true) == false);
 
   # Packages of the enabled modules of one namespace (services, programs…).
   enabled = ns: let

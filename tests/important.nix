@@ -114,6 +114,24 @@ in {
     }) {services.frp.enable.visible = false;}
   all;
 
+  # A whole module renamed (`services.old` → `services.new`): reading it traces
+  # "Obsolete option"; `services.old` is itself an invisible option.
+  important_renamed_module =
+    checkWith "important-renamed-module" (base
+      // {
+        services =
+          base.services
+          // {
+            old = abort "renamed module read";
+          };
+      }) {
+      services.old = {
+        _type = "option";
+        visible = false;
+      };
+    }
+    all;
+
   # NixOS puts its own base packages in systemPackages; they are not the owner's.
   important_core_excluded = check "important-core-excluded" (base
     // {
