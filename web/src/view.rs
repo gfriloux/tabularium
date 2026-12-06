@@ -75,10 +75,15 @@ pub fn behind_cell(repo: &Repo, host: &Host) -> String {
     }
 }
 
+/// `main` is known to have moved since the scan when a freshness export made
+/// after it names another commit. An older export says nothing: `main` moved
+/// before the scan, not since. Timestamps are ISO 8601 UTC and compare as text.
 pub fn main_moved(repo: &Repo, host: &Host) -> bool {
-    let scan = host.scan.as_ref().and_then(|s| s.main_commit.as_ref());
-    let fresh = repo.freshness.as_ref().and_then(|f| f.main_commit.as_ref());
-    matches!((scan, fresh), (Some(a), Some(b)) if a != b)
+    let (Some(scan), Some(fresh)) = (host.scan.as_ref(), repo.freshness.as_ref()) else {
+        return false;
+    };
+    fresh.generated_at > scan.generated_at
+        && matches!((&scan.main_commit, &fresh.main_commit), (Some(a), Some(b)) if a != b)
 }
 
 pub fn is_kernel(c: &Cve) -> bool {
