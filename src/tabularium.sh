@@ -3,7 +3,7 @@
 
 usage() {
   cat >&2 <<'USAGE'
-usage: tabularium record <host> [--allow-dirty] -- <command...>
+usage: tabularium record <host> [--allow-dirty] [--no-sbom] -- <command...>
        tabularium last <host>
        tabularium freshness
        tabularium sbom <host> [--build]
@@ -55,14 +55,17 @@ write_new() {
 }
 
 record() {
-  local host="${1:-}" allow_dirty=false
+  local host="${1:-}" allow_dirty=false with_sbom=true
   [ -n "$host" ] && [ "$host" != "--" ] || usage
   shift
-  if [ "${1:-}" = "--allow-dirty" ]; then
-    allow_dirty=true
+  while [ "${1:-}" != "--" ]; do
+    case "${1:-}" in
+      --allow-dirty) allow_dirty=true ;;
+      --no-sbom) with_sbom=false ;;
+      *) usage ;;
+    esac
     shift
-  fi
-  [ "${1:-}" = "--" ] || usage
+  done
   shift
   [ "$#" -gt 0 ] || usage
 
@@ -125,6 +128,16 @@ record() {
       }
     }' --args -- "$@")
   printf '%s\n' "$json" | write_new "$file"
+
+  # The toplevel is in the local store now: the one moment its SBOM costs no
+  # rebuild. The deployment is done and recorded, so a failure only warns.
+  # A dirty tree has no commit that describes it: no SBOM.
+  if [ "$with_sbom" = true ] && [ "$dirty" = false ]; then
+    echo "sbom: building the inventory of $host, about 2 min (--no-sbom skips it)" >&2
+    if ! (sbom "$host"); then
+      echo "tabularium: the deployment is recorded, its SBOM is not: rerun tabularium sbom $host" >&2
+    fi
+  fi
 }
 
 # Newest record of <host>, or nothing. Timestamps in file names sort lexically.
