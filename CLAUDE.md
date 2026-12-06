@@ -90,6 +90,9 @@ default branch, `main`.
 - `mkTest name script`: fresh git repo named `nixos`, one committed `flake.nix`,
   `TABULARIUM_STORE=$TMPDIR/store`, helper `records` counts JSON files.
 - Never assign `$out` inside a test script: it is Nix's output path.
+- Never assert with a bare `! cmd`: a negated command cannot fail a script
+  under `errexit`. Use `absent <pattern> <file>` (`mkTest`) or
+  `if …; then exit 1; fi`.
 - `writeShellApplication` sets `errexit`, `nounset`, `pipefail`: guard commands
   that may fail (see `last`, which tests the directory before `find`).
 
@@ -126,8 +129,6 @@ default branch, `main`.
    Lot 3: licences on 177/1519 components only (none on linux, openssl,
    samba, tailscale); container SBOMs postponed, images in `nixos` are
    pinned by tag without digest.
-   Tests: the `!`-negated assertions in `tests/status.nix` and `tests/cve.nix`
-   cannot fail under `errexit`; rewrite them as `if …; then exit 1; fi`.
 
 ## Related
 

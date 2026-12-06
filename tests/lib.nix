@@ -132,6 +132,14 @@ in {
       echo '{}' > flake.nix
       git add flake.nix && git commit -qm init
       records() { find "$TABULARIUM_STORE" -name '*.json' 2>/dev/null | wc -l; }
+      # absent <pattern> <file>: fails when the file has the pattern. A bare
+      # `! grep` cannot fail a script under errexit.
+      absent() {
+        if grep -q -- "$1" "$2"; then
+          echo "unexpected '$1' in $2" >&2
+          exit 1
+        fi
+      }
       # lock <name> <rev> <lastModified> [ref]: root nixpkgs input in flake.lock.
       lock() {
         [ -f flake.lock ] || echo '{"nodes":{"root":{"inputs":{}}},"root":"root","version":7}' >flake.lock

@@ -190,7 +190,7 @@ in {
     vulnx ${D}
     tabularium cve clochette >stdout 2>err
     grep -q '^main: fake vulnxscan: no fixture for ' err
-    ! grep -q 'no fixture' $export_file
+    absent 'no fixture' $export_file
     jq -e '
       .predicate.states.main.status == "failed"
       and .predicate.comparisons.deploy == {status: "unavailable"}
@@ -237,7 +237,7 @@ in {
     vulnx ${D}
     vulnx ${M}
     tabularium cve clochette --osv --no-build >stdout
-    ! grep -q -- '--skip-osv' $TMPDIR/vulnxscan.log
+    absent '--skip-osv' $TMPDIR/vulnxscan.log
     jq -e '.predicate.states.main.sources == ["grype", "osv", "vulnix"]' $export_file
   '';
 

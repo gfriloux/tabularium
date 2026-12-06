@@ -37,7 +37,7 @@ in {
     rec skitarii 20261108T120000Z ${C} /nix/store/11111111111111111111111111111111-nixos-system-skitarii-26.11.20261105.f9a75f4
     tabularium status >stdout
     grep -Eq '^skitarii .*stale \(redeployed since\)' stdout
-    ! grep -q 'skitarii, fixed by deploy:' stdout
+    absent 'skitarii, fixed by deploy:' stdout
   '';
 
   status_main_moved = mkStatus "status-main-moved" ''
@@ -97,7 +97,7 @@ in {
     ${skitarii}
     git branch -q -m dev
     tabularium status >stdout
-    ! grep -q 'main moved' stdout
+    absent 'main moved' stdout
   '';
 
   status_empty = mkStatus "status-empty" ''
@@ -174,7 +174,7 @@ in {
     export states_extra='{"deployed":{"status":"skipped","reason":"needs a local build of 3 derivations"}}'
     cvex skitarii 20261108T102706Z "$main" ${S} '{"status":"unavailable"}'
     tabularium status >stdout
-    ! grep -q 'stale' stdout
+    absent 'stale' stdout
     grep -Eq '^skitarii .* \? +0 +2026-11-08 10:27$' stdout
     tabularium status skitarii >detail
     grep -qx 'deployed → main: unavailable (deployed: needs a local build of 3 derivations)' detail
