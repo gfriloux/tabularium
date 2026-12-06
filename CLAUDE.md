@@ -15,7 +15,7 @@ input). The web view adds a Rust crate, `web/` (binary `tabularium-web`, runtime
 
 | Command | Effect |
 |---|---|
-| `tabularium record <host> [--allow-dirty] -- <cmd…>` | Refuses a dirty tree (exit 2), runs `<cmd>` with the terminal attached, and on success writes an in-toto Statement v1 to `$TABULARIUM_STORE/<repo>/deployments/<host>/<YYYYMMDDTHHMMSSZ>.json` |
+| `tabularium record <host> [--allow-dirty] [--no-sbom] -- <cmd…>` | Refuses a dirty tree (exit 2), runs `<cmd>` with the terminal attached, and on success writes an in-toto Statement v1 to `$TABULARIUM_STORE/<repo>/deployments/<host>/<YYYYMMDDTHHMMSSZ>.json`, then the SBOM of that deployment (as `tabularium sbom <host>`, about 2 min) unless `--no-sbom` or a dirty tree |
 | `tabularium last <host>` | `<commit> <deployedAt> [dirty]` of the newest record, exit 1 if none or unreadable |
 | `tabularium freshness` | No argument (64 otherwise). Prints an input table (root nixpkgs inputs of `flake.lock` on `main`: lag vs upstream, days + commits), a host table (per host: nixpkgs pinned by its last deployed commit vs `main`'s, days + commits) and `export: <path>` |
 | `tabularium cve <host> [--no-build] [--osv]` | Scans 3 states with vulnxscan (OSV off unless `--osv`: it would send each host's component list to api.osv.dev): `deployed` (record subject), `main`, `update` (`main` + root `nixpkgs` at upstream head). Prints `deployed → main` and `main → update`: CVEs fixed (solid/triage/patch), new, remaining, kernel apart, bumps of important packages; `export: <path>` |
@@ -30,7 +30,7 @@ input). The web view adds a Rust crate, `web/` (binary `tabularium-web`, runtime
 - `freshness`: exit 1 if no `main` branch or no `flake.lock` on `main`; exit 0 whenever an export is written, even partial.
 - `freshness` export: `$TABULARIUM_STORE/<repo>/freshness/<YYYYMMDDTHHMMSSZ>.json`, predicate type `https://github.com/gfriloux/tabularium/predicates/freshness/v0.1`.
 - `freshness` scope: root nixpkgs inputs only; lags in days + commits. `GITHUB_TOKEN` optional (unauthenticated GitHub API: 60 req/h). Offline: commits `?`/null, upstream `unavailable`.
-- `sbom` export: `$TABULARIUM_STORE/<repo>/sbom/<host>/<commit>.cdx.json`, a cache keyed by commit: reused as is, delete it to recompute (bombon upgrade). Refuses a dirty record (exit 2) and a commit missing from the clone (exit 1). No GC root: run it soon after deploying.
+- `sbom` export: `$TABULARIUM_STORE/<repo>/sbom/<host>/<commit>.cdx.json`, a cache keyed by commit: reused as is, delete it to recompute (bombon upgrade). Refuses a dirty record (exit 2) and a commit missing from the clone (exit 1). No GC root: `record` runs it right after the deploy, while the toplevel is in the local store; a failure there only warns (the record is written, the exit code stays 0).
 - `cve` export: `$TABULARIUM_STORE/<repo>/cve/<host>/<YYYYMMDDTHHMMSSZ>.json`, predicate type `https://github.com/gfriloux/tabularium/predicates/cve/v0.1`. Tiers: solid = ≥ 2 sources, triage = 1, patch = named by a nixpkgs patch file (vulnxscan log). A comparison is `degraded` when a source is missing on one side (WARNING lines of vulnxscan's log) or warnings exist. Realises states by default (prints `<state>: N derivations to build`); `--no-build` marks states needing a local build `skipped`. When vulnxscan fails, the last 20 lines of its log go to stderr (`<state>: …`), never to the export.
 - `web` output: default `$TABULARIUM_STORE/.web`, marker `.tabularium-web`. Refused (exit 1): a non-empty directory without the marker, an explicit `--out` inside a git checkout, a path without final name or with `..`. The whole site is written aside, then swapped.
 - `web` is a function of the store only: no `git`, no `nix`, no network. It reads every repository of the store (hence the store key, see open items).
@@ -88,7 +88,8 @@ default branch, `main`.
   `important.nix` and `cve.jq` are also tested alone (`tests/important.nix`,
   `tests/cve-diff.nix`).
 - `mkTest name script`: fresh git repo named `nixos`, one committed `flake.nix`,
-  `TABULARIUM_STORE=$TMPDIR/store`, helper `records` counts JSON files.
+  `TABULARIUM_STORE=$TMPDIR/store`, helper `records` counts deployment records.
+  Tests about `sbom` itself record with `--no-sbom`.
 - Never assign `$out` inside a test script: it is Nix's output path.
 - Never assert with a bare `! cmd`: a negated command cannot fail a script
   under `errexit`. Use `absent <pattern> <file>` (`mkTest`) or
@@ -115,7 +116,7 @@ default branch, `main`.
 
 ## Open items, in order
 
-1. Lot 4 (CVEs, important bumps), the CLI view (`status`) and the web view are done. Next (owner's call): SBOM at `record` (no host has an SBOM for its current deployment), the store key (checkout dirname) before the collecting API, then VEX/triage. Kept for later: bombon has few but exact CPE (40/1519 on exampleHost), sbomnix many guessed ones (376/481 vendor = product); kernel CVE counts do not move with kernel bumps (193 on 6.18.57 and .60); sbomnix also ships `vulnxscan-diff`.
+1. Lot 4 (CVEs, important bumps), the CLI view (`status`) and the web view are done. SBOM at `record` is done (2026-12-06): hosts get a current SBOM at their next deploy. Next (owner's call): VEX/triage; the store key (checkout dirname) before the collecting API. Kept for later: bombon has few but exact CPE (40/1519 on exampleHost), sbomnix many guessed ones (376/481 vendor = product); kernel CVE counts do not move with kernel bumps (193 on 6.18.57 and .60); sbomnix also ships `vulnxscan-diff`.
 2. **Polish, later** (POC first, owner 2026-11-07). GPG-signed commits need the owner's key: agents stage, the owner or the main session commits. Review minors:
    `deployedAt` is the start time; `last` takes any `*.json`; store key is
    the checkout dirname; host not validated (`--allow-dirty` as host); fake

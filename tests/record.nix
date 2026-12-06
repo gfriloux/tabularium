@@ -133,4 +133,55 @@ in {
     test "$code" -ne 0
     test "$(records)" -eq 0
   '';
+
+  # The SBOM of the deployed commit is written with the record.
+  record_writes_sbom = mkTest "record-writes-sbom" ''
+    tabularium record clochette -- true 2>err
+    test "$(records)" -eq 1
+    test -f "$TABULARIUM_STORE/nixos/sbom/clochette/$(git rev-parse HEAD).cdx.json"
+    grep -q '^sbom: building the inventory of clochette' err
+  '';
+
+  record_no_sbom = mkTest "record-no-sbom" ''
+    tabularium record clochette --no-sbom -- true 2>err
+    test "$(records)" -eq 1
+    test ! -e "$TABULARIUM_STORE/nixos/sbom"
+    test ! -e $TMPDIR/nix-build.log
+    absent 'sbom:' err
+  '';
+
+  record_flags_any_order = mkTest "record-flags-any-order" ''
+    echo changed > flake.nix
+    tabularium record clochette --no-sbom --allow-dirty -- true
+    test "$(records)" -eq 1
+  '';
+
+  # A dirty tree has no commit that describes it: no SBOM, and no failure.
+  record_dirty_skips_sbom = mkTest "record-dirty-skips-sbom" ''
+    echo changed > flake.nix
+    tabularium record clochette --allow-dirty -- true 2>err
+    test "$(records)" -eq 1
+    test ! -e "$TABULARIUM_STORE/nixos/sbom"
+    test ! -e $TMPDIR/nix-build.log
+  '';
+
+  # The deployment is done and recorded: a failing SBOM only warns.
+  record_sbom_failure_keeps_record = mkTest "record-sbom-failure-keeps-record" ''
+    mkdir -p $TMPDIR/toplevels
+    echo /nix/store/11111111111111111111111111111111-nixos-system-other >$TMPDIR/toplevels/$(git rev-parse HEAD)
+    FAKE_NIX_TOPLEVELS=$TMPDIR/toplevels tabularium record clochette -- true 2>err
+    test "$(records)" -eq 1
+    test ! -e "$TABULARIUM_STORE/nixos/sbom"
+    grep -q 'the deployment is recorded, its SBOM is not: rerun tabularium sbom clochette' err
+  '';
+
+  # No SBOM when the deploy command fails.
+  record_command_fails_no_sbom = mkTest "record-command-fails-no-sbom" ''
+    set +e
+    tabularium record clochette -- false 2>err
+    code=$?
+    set -e
+    test "$code" -eq 1
+    test ! -e $TMPDIR/nix-build.log
+  '';
 }

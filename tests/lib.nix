@@ -131,7 +131,7 @@ in {
       git config user.name test
       echo '{}' > flake.nix
       git add flake.nix && git commit -qm init
-      records() { find "$TABULARIUM_STORE" -name '*.json' 2>/dev/null | wc -l; }
+      records() { find "$TABULARIUM_STORE" -path '*/deployments/*' -name '*.json' 2>/dev/null | wc -l; }
       # absent <pattern> <file>: fails when the file has the pattern. A bare
       # `! grep` cannot fail a script under errexit.
       absent() {
