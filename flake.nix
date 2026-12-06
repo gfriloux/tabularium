@@ -26,9 +26,15 @@
   }: let
     system = "x86_64-linux";
     pkgs = nixpkgs.legacyPackages.${system};
+    tabulariumWeb = pkgs.rustPlatform.buildRustPackage {
+      pname = "tabularium-web";
+      version = "0.1.0";
+      src = ./web;
+      cargoLock.lockFile = ./web/Cargo.lock;
+    };
     tabularium = pkgs.writeShellApplication {
       name = "tabularium";
-      runtimeInputs = with pkgs; [git jq nix coreutils findutils gnugrep gnused curl miller sbomnix.packages.${system}.default];
+      runtimeInputs = with pkgs; [git jq nix coreutils findutils gnugrep gnused curl miller sbomnix.packages.${system}.default tabulariumWeb];
       runtimeEnv = {
         TABULARIUM_SBOM_NIX = "${./src/sbom.nix}";
         TABULARIUM_BOMBON = "${bombon}";
@@ -42,11 +48,12 @@
   in {
     packages.${system} = {
       inherit tabularium;
+      tabularium-web = tabulariumWeb;
       default = tabularium;
     };
 
     checks.${system} = import ./checks {
-      inherit pkgs tabularium;
+      inherit pkgs tabularium tabulariumWeb;
       seals = stc.lib.puritySeals.${system};
       src = self;
     };

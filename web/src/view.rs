@@ -1,0 +1,309 @@
+//! Figures derived from the model, with the rules of `src/jq/status.jq`.
+
+use crate::model::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanStatus {
+    Never,
+    /// The deployed state was scanned on another toplevel than the newest record's.
+    Stale,
+    Scanned,
+}
+
+pub fn scan_status(host: &Host) -> ScanStatus {
+    let Some(scan) = &host.scan else {
+        return ScanStatus::Never;
+    };
+    match (&scan.deployed.toplevel, host.records.first()) {
+        (Some(top), Some(rec)) if *top != rec.subject => ScanStatus::Stale,
+        _ => ScanStatus::Scanned,
+    }
+}
+
+/// `…-26.11.20261105.f9a75f4` -> `2026-11-05`.
+pub fn nixpkgs_date(subject: &str) -> Option<String> {
+    let (rest, rev) = subject.rsplit_once('.')?;
+    if rev.is_empty()
+        || !rev
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return None;
+    }
+    let (_, d) = rest.rsplit_once('.')?;
+    if d.len() != 8 || !d.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(format!("{}-{}-{}", &d[0..4], &d[4..6], &d[6..8]))
+}
+
+pub fn lag_text(lag: &Lag) -> String {
+    let n = |v: Option<i64>| v.map_or("?".to_string(), |v| v.to_string());
+    let parts = || format!("{} d, {} c", n(lag.days), n(lag.commits));
+    match lag.status.as_deref() {
+        Some("behind") => parts(),
+        Some("ahead") => format!("ahead {}", parts()),
+        Some(s) => s.to_string(),
+        None => "?".to_string(),
+    }
+}
+
+pub fn behind_main(repo: &Repo, host: &Host) -> String {
+    let Some(fresh) = &repo.freshness else {
+        return "?".to_string();
+    };
+    let Some(Some(lag)) = fresh.hosts.get(&host.name) else {
+        return "?".to_string();
+    };
+    match host.records.first() {
+        Some(rec) if fresh.generated_at < rec.deployed_at => "stale".to_string(),
+        _ => lag_text(lag),
+    }
+}
+
+/// The `behind main` cell shared by the fleet and host pages: `stale` and a lag in days and
+/// commits are warnings, `?`, `up-to-date` and `ahead` are not.
+pub fn behind_cell(repo: &Repo, host: &Host) -> String {
+    let behind = behind_main(repo, host);
+    let text = crate::html::esc(&behind);
+    if behind == "stale"
+        || (behind != "?" && behind != "up-to-date" && !behind.starts_with("ahead"))
+    {
+        format!("<span class=\"warn\">{text}</span>")
+    } else {
+        text
+    }
+}
+
+pub fn main_moved(repo: &Repo, host: &Host) -> bool {
+    let scan = host.scan.as_ref().and_then(|s| s.main_commit.as_ref());
+    let fresh = repo.freshness.as_ref().and_then(|f| f.main_commit.as_ref());
+    matches!((scan, fresh), (Some(a), Some(b)) if a != b)
+}
+
+pub fn is_kernel(c: &Cve) -> bool {
+    c.package == "linux"
+}
+
+pub fn tier(c: &Cve) -> &'static str {
+    if c.sources.len() >= 2 {
+        "solid"
+    } else {
+        "triage"
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Figures {
+    pub current: Option<usize>,
+    pub kernel: Option<usize>,
+    pub fixed_by_deploy: Option<usize>,
+    pub fixed_by_update: Option<usize>,
+    pub deploy_degraded: bool,
+    pub update_degraded: bool,
+}
+
+pub fn figures(host: &Host) -> Figures {
+    let mut f = Figures {
+        current: None,
+        kernel: None,
+        fixed_by_deploy: None,
+        fixed_by_update: None,
+        deploy_degraded: false,
+        update_degraded: false,
+    };
+    let (ScanStatus::Scanned, Some(scan)) = (scan_status(host), &host.scan) else {
+        return f;
+    };
+    if scan.deployed.status == "scanned" {
+        let kernel = scan.deployed.cves.iter().filter(|c| is_kernel(c)).count();
+        f.kernel = Some(kernel);
+        f.current = Some(scan.deployed.cves.len() - kernel);
+    }
+    let count = |c: &Comparison| match c {
+        Comparison::Unavailable => (None, false),
+        Comparison::Available(d) => (
+            Some(d.fixed_solid.len() + d.fixed_triage.len() + d.fixed_patch.len()),
+            d.degraded,
+        ),
+    };
+    (f.fixed_by_deploy, f.deploy_degraded) = count(&scan.deploy);
+    (f.fixed_by_update, f.update_degraded) = count(&scan.update_cmp);
+    f
+}
+
+pub enum SbomStatus<'a> {
+    Current(&'a Sbom),
+    Outdated(&'a Sbom, &'a Record),
+    Missing,
+}
+
+pub fn sbom_status(host: &Host) -> SbomStatus<'_> {
+    if let Some(s) = host.records.first().and_then(|r| r.sbom.as_ref()) {
+        return SbomStatus::Current(s);
+    }
+    host.records
+        .iter()
+        .skip(1)
+        .find_map(|r| r.sbom.as_ref().map(|s| SbomStatus::Outdated(s, r)))
+        .unwrap_or(SbomStatus::Missing)
+}
+
+/// `2026-11-07` of a deployment time, `?` when unreadable.
+pub fn day(deployed_at: &str) -> String {
+    crate::html::when(deployed_at).chars().take(10).collect()
+}
+
+/// The SBOM a host is searched by, the deployment it belongs to, and whether that one is
+/// an earlier deployment.
+pub fn sbom_owner(host: &Host) -> Option<(&Sbom, &Record, bool)> {
+    match sbom_status(host) {
+        SbomStatus::Current(s) => host.records.first().map(|r| (s, r, false)),
+        SbomStatus::Outdated(s, r) => Some((s, r, true)),
+        SbomStatus::Missing => None,
+    }
+}
+
+pub fn host_href(repo: &str, host: &str) -> String {
+    let h = crate::html::slug(host);
+    format!("host/{}/{h}.html", crate::html::slug(repo))
+}
+
+/// Path of a CVE page relative to the site root.
+pub fn cve_href(id: &str) -> String {
+    format!("cve/{}.html", crate::html::slug(id))
+}
+
+/// Path of a cached SBOM relative to the site root.
+pub fn sbom_href(repo: &str, host: &str, commit: &str) -> String {
+    use crate::html::slug;
+    format!(
+        "sbom/{}/{}/{}.cdx.json",
+        slug(repo),
+        slug(host),
+        slug(commit)
+    )
+}
+
+pub fn severity_text(s: Option<f64>) -> String {
+    s.map_or("-".to_string(), |v| format!("{v:.1}"))
+}
+
+/// The severity as a table cell: the number, in the colour of its level (none when unknown).
+pub fn severity_html(s: Option<f64>) -> String {
+    match s {
+        None => severity_text(s),
+        Some(v) => {
+            let level = if v >= 7.0 {
+                "high"
+            } else if v >= 4.0 {
+                "mid"
+            } else {
+                "low"
+            };
+            format!("<span class=\"sev-{level}\">{}</span>", severity_text(s))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lag(status: &str, days: Option<i64>, commits: Option<i64>) -> Lag {
+        Lag {
+            status: Some(status.to_string()),
+            days,
+            commits,
+        }
+    }
+
+    #[test]
+    fn nixpkgs_date_reads_the_toplevel_name() {
+        assert_eq!(
+            nixpkgs_date("/nix/store/x-nixos-system-skitarii-26.11.20261105.f9a75f4").as_deref(),
+            Some("2026-11-05")
+        );
+        assert_eq!(nixpkgs_date("/nix/store/x-nixos-system-clochette"), None);
+    }
+
+    #[test]
+    fn lag_text_follows_status_jq() {
+        assert_eq!(
+            lag_text(&lag("behind", Some(25), Some(24822))),
+            "25 d, 24822 c"
+        );
+        assert_eq!(lag_text(&lag("ahead", Some(2), Some(3))), "ahead 2 d, 3 c");
+        assert_eq!(lag_text(&lag("behind", None, None)), "? d, ? c");
+        assert_eq!(lag_text(&lag("up-to-date", Some(0), Some(0))), "up-to-date");
+        assert_eq!(
+            lag_text(&Lag {
+                status: None,
+                days: None,
+                commits: None
+            }),
+            "?"
+        );
+    }
+
+    fn repo_host(fresh_at: &str) -> (Repo, Host) {
+        let record = Record {
+            deployed_at: "2026-11-07T21:34:27Z".into(),
+            commit: "c".into(),
+            subject: "s".into(),
+            dirty: false,
+            sbom: None,
+        };
+        let host = Host {
+            name: "h".into(),
+            records: vec![record],
+            scan: None,
+        };
+        let freshness = Freshness {
+            generated_at: fresh_at.into(),
+            main_commit: None,
+            inputs: Default::default(),
+            hosts: [("h".to_string(), Some(lag("behind", Some(15), Some(11301))))].into(),
+        };
+        let repo = Repo {
+            name: "r".into(),
+            freshness: Some(freshness),
+            hosts: vec![host.clone()],
+        };
+        (repo, host)
+    }
+
+    #[test]
+    fn behind_main_is_stale_when_freshness_predates_the_record() {
+        let (repo, host) = repo_host("2026-11-06T00:00:00Z");
+        assert_eq!(behind_main(&repo, &host), "stale");
+        let (repo, host) = repo_host("2026-11-07T21:52:11Z");
+        assert_eq!(behind_main(&repo, &host), "15 d, 11301 c");
+    }
+
+    #[test]
+    fn behind_main_is_unknown_without_freshness() {
+        let (mut repo, host) = repo_host("2026-11-07T21:52:11Z");
+        repo.freshness = None;
+        assert_eq!(behind_main(&repo, &host), "?");
+    }
+
+    #[test]
+    fn severity_text_has_one_decimal_or_a_dash() {
+        assert_eq!(severity_text(Some(8.1)), "8.1");
+        assert_eq!(severity_text(Some(9.0)), "9.0");
+        assert_eq!(severity_text(None), "-");
+    }
+
+    #[test]
+    fn hrefs_are_slugged() {
+        assert_eq!(cve_href("../x"), "cve/_._x.html");
+        assert_eq!(sbom_href("nixos", "h", "abc"), "sbom/nixos/h/abc.cdx.json");
+    }
+
+    #[test]
+    fn host_href_slugs_both_names() {
+        assert_eq!(host_href("nixos", "skitarii"), "host/nixos/skitarii.html");
+        assert_eq!(host_href("a/b", "../x"), "host/a_b/_._x.html");
+    }
+}

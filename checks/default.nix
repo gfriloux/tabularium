@@ -1,10 +1,12 @@
 {
   pkgs,
   tabularium,
+  tabulariumWeb,
   seals,
   src,
 }:
 {
+  web_crate = tabulariumWeb;
   nix = seals.nix src;
   gitleaks = seals.gitleaks src;
   markdown = seals.markdown {
@@ -21,3 +23,4 @@
 // import ../tests/cve-diff.nix {inherit pkgs;}
 // import ../tests/cve.nix {inherit pkgs;}
 // import ../tests/status.nix {inherit pkgs;}
+// import ../tests/web.nix {inherit pkgs tabularium;}

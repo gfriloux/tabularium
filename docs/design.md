@@ -178,8 +178,9 @@ Each lot is usable on its own.
    results can be looked at (owner).
 5. **Compliance.** Consume stc#146 output per host.
 6. **Viewer.** CLI view `tabularium status` **done** (2026-11-08), see
-   [spec](superpowers/specs/2026-11-08-status-cli-design.md). Web view later
-   (separate design).
+   [spec](superpowers/specs/2026-11-08-status-cli-design.md). Web view **done** (2026-12-05), see
+   [spec](superpowers/specs/2026-12-05-web-view-design.md). API later (separate
+   design).
 
 ## Open questions (owner)
 

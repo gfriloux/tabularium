@@ -5,13 +5,13 @@ local, uncommitted store. Read `docs/design.md` first: it is the intent, and it
 is expected to move as iterative development teaches us things. Update it
 rather than forcing the code to fit.
 
-## What exists (lots 1 to 4 + CLI view, 2026-11-08)
+## What exists (lots 1 to 4, CLI view 2026-11-08, web view 2026-12-05)
 
 `src/tabularium.sh`, packaged with `writeShellApplication` (runtime: git, jq,
 nix, coreutils, grep, sed, curl; nix is pinned by this flake, not the system's). bombon is an input
 of this flake; `src/sbom.nix`, `src/important.nix`, `src/cve.jq` and `src/jq/` (`status.jq`,
 `report.jq`) reach the script through `runtimeEnv`. Lot 4 adds miller (`mlr`, CSV → JSON) and vulnxscan (`tiiuae/sbomnix`
-input).
+input). The web view adds a Rust crate, `web/` (binary `tabularium-web`, runtime input of the script).
 
 | Command | Effect |
 |---|---|
@@ -20,6 +20,7 @@ input).
 | `tabularium freshness` | No argument (64 otherwise). Prints an input table (root nixpkgs inputs of `flake.lock` on `main`: lag vs upstream, days + commits), a host table (per host: nixpkgs pinned by its last deployed commit vs `main`'s, days + commits) and `export: <path>` |
 | `tabularium cve <host> [--no-build] [--osv]` | Scans 3 states with vulnxscan (OSV off unless `--osv`: it would send each host's component list to api.osv.dev): `deployed` (record subject), `main`, `update` (`main` + root `nixpkgs` at upstream head). Prints `deployed → main` and `main → update`: CVEs fixed (solid/triage/patch), new, remaining, kernel apart, bumps of important packages; `export: <path>` |
 | `tabularium status [<host>]` | Reads exports only (no `nix`, no network, ~0.5 s); per host, the newest `cve` export scanned on the deployed toplevel with a comparison to show, else the newest. Overview: per host deployed date, nixpkgs date, lag behind `main`, CVEs fixed by deploy / by update, scan date; `stale` and `[main moved since scan]` markers; up to 5 fixed CVEs per host. With `<host>`: full detail (tiers, bumps) |
+| `tabularium web [--out <dir>]` | Static site of the store (fleet, hosts, CVEs, packages, SBOM inventory), no server; prints `site: <out>/index.html`. Exit 64 usage, 1 refused output directory |
 | `tabularium sbom <host> [--build]` | bombon CycloneDX SBOM of the toplevel of the newest record, at its commit. Prints `components`/`purl`/`cpe`/`licenses` counts and `export: <path>` |
 
 - Store: `${TABULARIUM_STORE:-$HOME/.tabularium}`, never committed.
@@ -31,6 +32,8 @@ input).
 - `freshness` scope: root nixpkgs inputs only; lags in days + commits. `GITHUB_TOKEN` optional (unauthenticated GitHub API: 60 req/h). Offline: commits `?`/null, upstream `unavailable`.
 - `sbom` export: `$TABULARIUM_STORE/<repo>/sbom/<host>/<commit>.cdx.json`, a cache keyed by commit: reused as is, delete it to recompute (bombon upgrade). Refuses a dirty record (exit 2) and a commit missing from the clone (exit 1). No GC root: run it soon after deploying.
 - `cve` export: `$TABULARIUM_STORE/<repo>/cve/<host>/<YYYYMMDDTHHMMSSZ>.json`, predicate type `https://github.com/gfriloux/tabularium/predicates/cve/v0.1`. Tiers: solid = ≥ 2 sources, triage = 1, patch = named by a nixpkgs patch file (vulnxscan log). A comparison is `degraded` when a source is missing on one side (WARNING lines of vulnxscan's log) or warnings exist. Realises states by default (prints `<state>: N derivations to build`); `--no-build` marks states needing a local build `skipped`. When vulnxscan fails, the last 20 lines of its log go to stderr (`<state>: …`), never to the export.
+- `web` output: default `$TABULARIUM_STORE/.web`, marker `.tabularium-web`. Refused (exit 1): a non-empty directory without the marker, an explicit `--out` inside a git checkout, a path without final name or with `..`. The whole site is written aside, then swapped.
+- `web` is a function of the store only: no `git`, no `nix`, no network. It reads every repository of the store (hence the store key, see open items).
 - Large JSON (cve states, exports) never goes through a command-line argument (128 KiB cap): files, `jq -s`, or stdin.
 - Important packages (`src/important.nix`): `environment.systemPackages`, home-manager `home.packages`, `.package` of enabled `services`/`programs`/`virtualisation`, the kernel.
 - Dirty = `git diff --quiet HEAD` fails. Untracked files do not count (flakes ignore them).
@@ -44,10 +47,27 @@ Consumer: `gfriloux/nixos` wraps every `just install*` recipe with
 (direnv). Merged in gfriloux/nixos#131; its input follows this repo's
 default branch, `main`.
 
+## Known differences between `status` and the site
+
+| Case | Site | `status` |
+|---|---|---|
+| Newest record unreadable | Shows the older record | `never` |
+| Newest cve export unreadable, no usable one | Falls back to an older readable export | `?` figures, scanned `never` |
+| cve export whose predicate is not an object | Skipped | `null` predicate: `never`; string, number or array: jq error, `status` fails |
+| Freshness host entry without nixpkgs lag, export older than the deploy | `?` | `stale` (both show `?` when the export is newer) |
+| `[+N uncertain]` | Not on the fleet page | Shown |
+| `main moved since scan` | Compares with the freshness export | Compares with the local `main` |
+
 ## Tests
 
 `nix flake check` runs everything: STC purity seals (`nix`, `gitleaks`,
 `markdown -d MD013,MD033`) plus one derivation per test in `tests/`.
+
+| Test | Covers |
+|---|---|
+| `web_crate` | `web/tests/*.rs`, run by `cargo test` |
+| `tests/web.nix` | Parity: `tabularium status` and the site show the same figures for one store; usage; default output |
+| `tests/store-helpers.nix` | Hand-written store (`rec`, `fresh`, `cvex`) shared by `status.nix` and `web.nix` |
 
 - `tests/lib.nix` builds its own instance of the script with a **fake `nix`**
   (writeShellApplication prepends runtimeInputs to PATH, so a fake on PATH
@@ -92,8 +112,8 @@ default branch, `main`.
 
 ## Open items, in order
 
-1. Lot 4 (CVEs, important bumps) and the CLI view (`status`) are done. Next (owner's call): the web view of the exports, then VEX/triage. Kept for later: bombon has few but exact CPE (40/1519 on exampleHost), sbomnix many guessed ones (376/481 vendor = product); kernel CVE counts do not move with kernel bumps (193 on 6.18.57 and .60); sbomnix also ships `vulnxscan-diff`. Rust may come with the analysers.
-2. **Polish, later** (POC first, owner 2026-11-07). Review minors:
+1. Lot 4 (CVEs, important bumps), the CLI view (`status`) and the web view are done. Next (owner's call): SBOM at `record` (no host has an SBOM for its current deployment), the store key (checkout dirname) before the collecting API, then VEX/triage. Kept for later: bombon has few but exact CPE (40/1519 on exampleHost), sbomnix many guessed ones (376/481 vendor = product); kernel CVE counts do not move with kernel bumps (193 on 6.18.57 and .60); sbomnix also ships `vulnxscan-diff`.
+2. **Polish, later** (POC first, owner 2026-11-07). GPG-signed commits need the owner's key: agents stage, the owner or the main session commits. Review minors:
    `deployedAt` is the start time; `last` takes any `*.json`; store key is
    the checkout dirname; host not validated (`--allow-dirty` as host); fake
    `nix` ignores cwd; other flake inputs (home-manager, stc…) in freshness; `design.md` still says lot 1 waits for #89; nixos
@@ -106,6 +126,8 @@ default branch, `main`.
    Lot 3: licences on 177/1519 components only (none on linux, openssl,
    samba, tailscale); container SBOMs postponed, images in `nixos` are
    pinned by tag without digest.
+   Tests: the `!`-negated assertions in `tests/status.nix` and `tests/cve.nix`
+   cannot fail under `errexit`; rewrite them as `if …; then exit 1; fi`.
 
 ## Related
 
