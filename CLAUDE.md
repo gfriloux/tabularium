@@ -56,7 +56,7 @@ default branch, `main`.
 | cve export whose predicate is not an object | Skipped | `null` predicate: `never`; string, number or array: jq error, `status` fails |
 | Freshness host entry without nixpkgs lag, export older than the deploy | `?` | `stale` (both show `?` when the export is newer) |
 | `[+N uncertain]` | Not on the fleet page | Shown |
-| `main moved since scan` | Compares with the freshness export | Compares with the local `main` |
+| `main moved since scan` | Shown when a freshness export newer than the scan names another `main` commit; says nothing otherwise | Compares with the local `main` |
 
 ## Tests
 

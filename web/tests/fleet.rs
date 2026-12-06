@@ -97,7 +97,7 @@ fn main_moved_is_marked() {
     f.record("nixos", "skitarii", "20261107T213427Z", C, S);
     f.freshness(
         "nixos",
-        "20261107T215211Z",
+        "20261109T080000Z",
         "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         HOSTS,
         INPUTS,
@@ -113,6 +113,31 @@ fn main_moved_is_marked() {
     );
     let index = f.generate().read("index.html");
     assert!(row(&index, "nixos", "skitarii").contains("[main moved since scan]"));
+}
+
+// The export predates the scan: `main` moved before it, not since.
+#[test]
+fn a_freshness_export_older_than_the_scan_says_nothing_about_main() {
+    let f = Fixture::new();
+    f.record("nixos", "skitarii", "20261107T213427Z", C, S);
+    f.freshness(
+        "nixos",
+        "20261107T215211Z",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        HOSTS,
+        INPUTS,
+    );
+    f.cve(
+        "nixos",
+        "skitarii",
+        "20261108T102706Z",
+        MAIN,
+        &states(S),
+        DEPLOY6,
+        UPDATE0,
+    );
+    let index = f.generate().read("index.html");
+    assert!(!row(&index, "nixos", "skitarii").contains("main moved"));
 }
 
 #[test]
