@@ -48,11 +48,16 @@ in {
     rec late 20261107T213427Z ${C} ${S}
     cvex late 20261108T102706Z "$main" ${S} ${pkgs.lib.escapeShellArg deploy6}
 
+    # swift: urgent (9.8), then redeployed after the urgency export
+    rec swift 20261107T213427Z ${C} ${S}
+    cvex swift 20261108T102706Z "$main" ${S} "$update0" "$(jq -c '.fixed.solid += [{id: "CVE-2026-98001", package: "openssl", version: "1.0", severity: "9.8"}]' <<<"$update0")"
+
     # The KEV catalogue is a fresh cache: the sandbox has no network.
     mkdir -p $TABULARIUM_STORE/.kev
     echo '{"catalogVersion":"2026.12.04","vulnerabilities":[{"cveID":"CVE-2026-99999"}]}' >$TABULARIUM_STORE/.kev/catalogue.json
-    tabularium urgent >/dev/null 2>&1 || true
+    TABULARIUM_NOW=20261109T120000Z tabularium urgent >/dev/null 2>&1 || true
     cvex late 20261110T080000Z "$main" ${S} ${pkgs.lib.escapeShellArg deploy6}
+    rec swift 20261109T130000Z ${C} /nix/store/11111111111111111111111111111111-nixos-system-swift-26.11.20261105.f9a75f4
 
     tabularium status >status
     tabularium web --out $TMPDIR/site >/dev/null
@@ -110,7 +115,10 @@ in {
     parity mute '?'
     parity late 'outdated (tabularium urgent)'
     same late 5 -
-    grep -q 'urgency computed' $TMPDIR/site/index.html
+    parity swift '?'
+    same swift 5 '?'
+    grep -q 'urgency computed 2026-11-09 12:00, KEV catalogue 2026.12.04' $TMPDIR/site/index.html
+    if grep -q 'no urgency computed' $TMPDIR/site/index.html; then exit 1; fi
     same clochette 6 '?'
     same clochette 7 '?'
     same clochette 8 '?'

@@ -79,6 +79,12 @@
     };
     cve = null;
   };
+  # A host whose newest record does not read: a deployments directory, no record.
+  unreadable = {
+    record = null;
+    recorded = true;
+    cve = null;
+  };
   kevOf = ids: {
     catalogVersion = "2026.12.04";
     inherit ids;
@@ -214,6 +220,42 @@ in {
     }
     (kevOf ["CVE-K1"])
     ''.hosts.h.urgent == [] and (.hosts.h.exploitedNoFix | map(.id)) == ["CVE-K1"]'';
+
+  # The step deployed → main removes a kernel entry: urgent when KEV, action "deploy".
+  urgency_kernel_deploy_step =
+    rule "urgency-kernel-deploy-step"
+    {
+      h = host {
+        deployed = state [(entry "CVE-K1" "linux" "5.0")];
+        main = state [];
+        update = state [];
+      };
+    }
+    (kevOf ["CVE-K1"])
+    ''
+      .hosts.h.urgent == [{id: "CVE-K1", package: "linux", version: "1", severity: "5.0",
+                           tier: "kernel", action: "deploy", reasons: ["KEV"]}]
+    '';
+
+  # A kernel step needs both its states scanned: with `main` skipped nothing is urgent, the comparisons are unknown.
+  urgency_kernel_needs_both_states =
+    rule "urgency-kernel-needs-both-states"
+    {
+      h = host {
+        deployed = state [(entry "CVE-K1" "linux" "5.0")];
+        main = {
+          status = "skipped";
+          reason = "needs build";
+        };
+        update = state [];
+        deployCmp = {status = "unavailable";};
+        updateCmp = {status = "unavailable";};
+      };
+    }
+    (kevOf ["CVE-K1"])
+    ''
+      .hosts.h.urgent == [] and .hosts.h.unknown == ["deploy", "update"]
+    '';
 
   # Only the number 9.5 counts: "" and "high" are neither errors nor urgent.
   urgency_odd_severity =
@@ -394,6 +436,30 @@ in {
     }
     kev1
     ''.hosts | keys == ["h"]'';
+
+  urgency_unreadable_record =
+    rule "urgency-unreadable-record"
+    {
+      h = host {};
+      bad = unreadable;
+    }
+    kev1
+    ''
+      (.hosts | keys) == ["bad", "h"]
+      and .hosts.bad.coverage == "no record" and .hosts.bad.scan == null
+      and (.hosts.bad | has("urgent") | not) and (.hosts.bad | has("exploitedNoFix") | not)
+      and (.hosts.bad | urgent_cell) == "?" and (.hosts.bad | exploited_cell(true)) == "?"
+      and (.hosts.bad | scan_cell) == "never"
+    '';
+
+  exit_class_unreadable_record =
+    rule "exit-class-unreadable-record"
+    {
+      a = host {};
+      b = unreadable;
+    }
+    kev1
+    ''exit_class("") == 11 and exit_class("b") == 11 and exit_class("a") == 0'';
 
   exit_class_clear =
     rule "exit-class-clear"

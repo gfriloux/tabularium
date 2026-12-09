@@ -2,11 +2,12 @@
 # Run as: jq -r -L <src/jq> --arg host <name or ""> -f status.jq
 
 include "report";
+include "text";
 include "urgency";
 
 def day: if . == null then null else .[0:10] end;
 def minute: if . == null then null else .[0:10] + " " + .[11:16] end;
-def table: (transpose | map(map(length) | max + 2)) as $w
+def table: map(map(clean)) | (transpose | map(map(length) | max + 2)) as $w
   | .[] | [range(length) as $i
       | if $i == length - 1 then .[$i] else .[$i] + " " * ($w[$i] - (.[$i] | length)) end]
   | join("");
@@ -16,7 +17,7 @@ def nixpkgs_date: [capture("\\.(?<d>[0-9]{8})\\.[0-9a-f]+$")] | first.d // null
 def lag: if . == null then "?"
   elif .status == "behind" then "\(.days // "?") d, \(.commits // "?") c"
   elif .status == "ahead" then "ahead \(.days // "?") d, \(.commits // "?") c"
-  else .status // "?" end;
+  else (.status // "?" | clean) end;
 def fixed_count: [.fixed[] | length] | add // 0;
 def fixed_text: if . == null or .status == "unavailable" then "?" else
   fixed_count as $n
@@ -27,7 +28,7 @@ def fixed_text: if . == null or .status == "unavailable" then "?" else
     + (if (.uncertain // []) | length > 0 then " [+\(.uncertain | length) uncertain]" else "" end)
   end;
 def by_severity: sort_by([-(.severity | tonumber? // 0), .id]);
-def cve_line: "  \(.severity)  \(.id)  \(.package) \(.version)";
+def cve_line: "  \(.severity | clean)  \(.id | clean)  \(.package | clean) \(.version | clean)";
 
 . as $in
 | $in.main as $main
@@ -43,11 +44,11 @@ def cve_line: "  \(.severity)  \(.id)  \(.package) \(.version)";
        # A deployed state without toplevel was skipped or failed: unavailable, not stale.
        stale: ($c != null and $r != null and $c.states.deployed.toplevel != null
                and $c.states.deployed.toplevel != $s)};
-  # The urgent cell: the figure of `tabularium urgent`, unless the host was scanned again since.
+  # The urgent cell: the figure of `tabularium urgent`, `?` when the scan predates the deploy, outdated when the host was scanned again since.
   def urgent_figure:
     $in.urgency.predicate.hosts[.name] as $u
     | if .record == null then "-"
-      elif $u == null then "?"
+      elif .stale or $u == null then "?"
       elif $u.scan != .cve.generatedAt then "outdated (tabularium urgent)"
       else $u | urgent_cell end;
   def row:
@@ -73,28 +74,32 @@ if $host == "" then
   "",
   (if $f == null then "nixpkgs (main → upstream): ? (no freshness export)"
    else ($f.inputs // {}) | to_entries[]
-     | "\(.key) (main → upstream): "
+     | "\(.key | clean) (main → upstream): "
        + (if .value.upstream.status == "behind" then "behind " else "" end) + (.value.upstream | lag)
-       + " (\(.value.branch // "?"), checked \($f.generatedAt | minute // "?"))"
+       + " (\(.value.branch // "?" | clean), checked \($f.generatedAt | minute // "?"))"
        + (if moved($f.mainCommit) then " [main moved since]" else "" end)
    end),
+  (if $in.urgency == null then "urgency: not computed (tabularium urgent)"
+   else "urgency: computed \($in.urgency.predicate.generatedAt | minute // "?" | clean), "
+     + (if $in.urgency.predicate.rule.kev == null then "KEV catalogue unavailable"
+        else "KEV catalogue \($in.urgency.predicate.rule.kev.catalogVersion // "?" | clean)" end) end),
   ($in.hosts | keys[] | facts(.)
     | select(.cve != null and (.stale | not) and .cve.comparisons.deploy.status != "unavailable")
     | .name as $name
     | [.cve.comparisons.deploy.fixed[][]] | by_severity
     | select(length > 0)
-    | "", "\($name), fixed by deploy:", (.[0:5][] | cve_line),
-      (if length > 5 then "  … \(length - 5) more (tabularium status \($name))" else empty end))
+    | "", "\($name | clean), fixed by deploy:", (.[0:5][] | cve_line),
+      (if length > 5 then "  … \(length - 5) more (tabularium status \($name | clean))" else empty end))
 else
   facts($host) as $x
   | ($x | row) as [$_, $deployed, $nixpkgs, $behind, $urgent, $_, $_, $scanned]
-  | $host,
-    "  deployed     \($deployed) (commit \($x.record.gitCommit[0:7]), nixpkgs \($nixpkgs))",
-    "  behind main  \($behind)",
-    "  scanned      \($scanned)",
-    "  urgent       \($urgent)",
+  | ($host | clean),
+    "  deployed     \($deployed | clean) (commit \($x.record.gitCommit[0:7] | clean), nixpkgs \($nixpkgs | clean))",
+    "  behind main  \($behind | clean)",
+    "  scanned      \($scanned | clean)",
+    "  urgent       \($urgent | clean)",
     "",
-    (if $x.cve == null then "no CVE scan (tabularium cve \($host))"
-     elif $x.stale then "CVE scan predates the last deploy (tabularium cve \($host))"
+    (if $x.cve == null then "no CVE scan (tabularium cve \($host | clean))"
+     elif $x.stale then "CVE scan predates the last deploy (tabularium cve \($host | clean))"
      else comparison_lines($x.cve.states; $x.cve.comparisons; true) end)
 end

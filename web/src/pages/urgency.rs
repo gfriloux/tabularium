@@ -98,6 +98,12 @@ fn reasons(e: &UrgentEntry) -> String {
 pub fn section(repo: &Repo, host: &Host) -> String {
     let u = match urgency_state(repo, host) {
         UrgencyState::Absent => return p("no urgency computed (tabularium urgent)"),
+        UrgencyState::Stale => {
+            return p(&format!(
+                "urgency unknown: the scan predates the last deploy (tabularium cve {})",
+                host.name
+            ))
+        }
         UrgencyState::Outdated => return p("urgency outdated (tabularium urgent)"),
         UrgencyState::Current(u) => u,
     };

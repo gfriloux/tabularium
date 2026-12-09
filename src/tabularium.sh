@@ -654,6 +654,9 @@ status_input() {
       [ -z "$record" ] || subject=$(jq -r '.subject[0].name // empty' "$record" 2>/dev/null) || subject=""
       jq -nc --arg h "$host" '{kind: "record", host: $h}'
       read_export "$record"
+      # A record file that does not read keeps the host in `urgent` (as "no record").
+      jq -nc --arg h "$host" '{kind: "recorded", host: $h}'
+      if [ -n "$record" ]; then echo true; else echo false; fi
       jq -nc --arg h "$host" '{kind: "cve", host: $h}'
       read_export "$(usable_cve "$dir/cve/$host" "$subject")"
     done
@@ -683,25 +686,33 @@ status() {
   jq -r -L "$TABULARIUM_JQ" --arg host "$host" -f "$TABULARIUM_JQ/status.jq" <<<"$input"
 }
 
+# The reduction of a KEV catalogue, {catalogVersion, ids}, or nothing (jq -e fails) when the file is
+# not one: a catalogVersion of [0-9A-Za-z._-] only, the ids that look like CVE ids, at least one.
+KEV_REDUCE='
+  select(.vulnerabilities | type == "array")
+  | {catalogVersion, ids: [.vulnerabilities[] | (.cveID? // empty) | select(type == "string" and test("\\ACVE-[0-9]+-[0-9]+\\z"))]}
+  | select((.catalogVersion | type == "string" and test("\\A[0-9A-Za-z._-]+\\z")) and (.ids | length > 0))'
+
 # The KEV catalogue reduced to {catalogVersion, ids}, written in <dir>: prints its path, or nothing
-# when no catalogue is available. The raw download is cached for the whole store, refreshed after 24 h.
+# when no catalogue is available. The raw download is cached for the whole store, refreshed after 24 h
+# (or at once when the cache is not a catalogue); it is installed only if its reduction is valid.
 kev_catalogue() {
   local dir="${TABULARIUM_STORE:-$HOME/.tabularium}/.kev" cache tmp
   cache=$dir/catalogue.json
-  if [ ! -f "$cache" ] || [ -n "$(find "$cache" -mmin +1440)" ]; then
+  if [ ! -f "$cache" ] || [ -n "$(find "$cache" -mmin +1440)" ] || ! jq -e "$KEV_REDUCE" "$cache" >/dev/null 2>&1; then
     mkdir -p "$dir"
     tmp=$(mktemp "$dir/.new.XXXXXX")
-    if curl -fsS --max-time 60 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json' >"$tmp" &&
-      jq -e '.catalogVersion and (.vulnerabilities | type == "array")' "$tmp" >/dev/null 2>&1; then
+    if curl -fsS --max-time 60 --max-filesize 52428800 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json' >"$tmp" &&
+      jq -e "$KEV_REDUCE" "$tmp" >/dev/null 2>&1; then
       mv "$tmp" "$cache"
     else
       rm -f "$tmp"
-      if [ -f "$cache" ]; then
-        echo "tabularium: KEV catalogue not refreshed, using the copy of $(jq -r '.catalogVersion' "$cache" 2>/dev/null || echo '?')" >&2
+      if [ -f "$cache" ] && jq -e "$KEV_REDUCE" "$cache" >/dev/null 2>&1; then
+        echo "tabularium: KEV catalogue not refreshed, using the copy of $(jq -r '.catalogVersion' "$cache")" >&2
       fi
     fi
   fi
-  if [ -f "$cache" ] && jq -c '{catalogVersion, ids: [.vulnerabilities[].cveID]}' "$cache" >"$1/kev.json" 2>/dev/null; then
+  if [ -f "$cache" ] && jq -ce "$KEV_REDUCE" "$cache" >"$1/kev.json" 2>/dev/null; then
     printf '%s\n' "$1/kev.json"
   else
     echo "tabularium: KEV catalogue unavailable" >&2

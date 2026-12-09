@@ -502,3 +502,42 @@ fn the_cve_list_has_no_marker_without_a_current_urgency() {
         "{index}"
     );
 }
+
+#[test]
+fn a_redeploy_after_the_urgency_export_shows_question_marks_everywhere() {
+    let f = Fixture::new();
+    scanned(&f);
+    covered_urgency(&f);
+    f.record(
+        "nixos",
+        "skitarii",
+        "20261109T130000Z",
+        C,
+        "/nix/store/11111111111111111111111111111111-nixos-system-skitarii-26.11.20261105.f9a75f4",
+    );
+    let site = f.generate();
+    let index = site.read("index.html");
+    let r = row(&index, "skitarii");
+    let c = cells(&r);
+    assert_eq!(c[URGENT_COL], "?", "{r}");
+    assert_eq!(c[EXPLOITED_COL], "?", "{r}");
+    let host = site.read("host/nixos/skitarii.html");
+    assert!(
+        host.contains(
+            "urgency unknown: the scan predates the last deploy (tabularium cve skitarii)"
+        ),
+        "{host}"
+    );
+    assert!(!host.contains("id=\"urgent-table\""), "{host}");
+    assert!(!host.contains("id=\"exploited-table\""), "{host}");
+    assert!(!host.contains("[urgent]"), "{host}");
+    // A stale scan lists no CVE of the host, so there is no page to carry a marker.
+    for id in [URGENT_ID, KEV_ID] {
+        let page = format!("cve/{id}.html");
+        if site.exists(&page) {
+            let cve = site.read(&page);
+            assert!(!cve.contains("[urgent]"), "{cve}");
+            assert!(!cve.contains("[exploited, no fix]"), "{cve}");
+        }
+    }
+}

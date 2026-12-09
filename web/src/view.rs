@@ -90,6 +90,8 @@ pub fn main_moved(repo: &Repo, host: &Host) -> bool {
 pub enum UrgencyState<'a> {
     /// No export, or the host is not in it.
     Absent,
+    /// The scan the export rests on predates the last deploy: nothing is known.
+    Stale,
     /// The host was scanned again since the export: its figures are old.
     Outdated,
     Current(&'a HostUrgency),
@@ -99,7 +101,9 @@ pub fn urgency_state<'a>(repo: &'a Repo, host: &Host) -> UrgencyState<'a> {
     let Some(u) = repo.urgency.as_ref().and_then(|u| u.hosts.get(&host.name)) else {
         return UrgencyState::Absent;
     };
-    if u.scan.as_deref() != host.scan.as_ref().map(|s| s.generated_at.as_str()) {
+    if scan_status(host) == ScanStatus::Stale {
+        UrgencyState::Stale
+    } else if u.scan.as_deref() != host.scan.as_ref().map(|s| s.generated_at.as_str()) {
         UrgencyState::Outdated
     } else {
         UrgencyState::Current(u)
@@ -111,7 +115,7 @@ pub const OUTDATED: &str = "outdated (tabularium urgent)";
 /// The `urgent` cell as text, the one of `urgent_figure` in `status.jq`.
 pub fn urgent_cell(repo: &Repo, host: &Host) -> String {
     match urgency_state(repo, host) {
-        UrgencyState::Absent => "?".to_string(),
+        UrgencyState::Absent | UrgencyState::Stale => "?".to_string(),
         UrgencyState::Outdated => OUTDATED.to_string(),
         UrgencyState::Current(u) => {
             if u.coverage != "covered" || u.unknown.len() >= 2 {
@@ -136,7 +140,7 @@ pub fn exploited_cell(repo: &Repo, host: &Host) -> String {
         .as_ref()
         .is_some_and(|u| u.kev_version.is_some());
     match urgency_state(repo, host) {
-        UrgencyState::Absent => "?".to_string(),
+        UrgencyState::Absent | UrgencyState::Stale => "?".to_string(),
         UrgencyState::Outdated => "-".to_string(),
         UrgencyState::Current(u) if u.coverage == "covered" && kev_known => {
             u.exploited_no_fix.len().to_string()
