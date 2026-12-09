@@ -134,6 +134,7 @@ fn load_repo(name: &str, dir: &Path, warnings: &mut Vec<String>) -> Option<Repo>
     Some(Repo {
         name: name.to_string(),
         freshness: load_freshness(&dir.join("freshness"), warnings),
+        urgency: load_urgency(&dir.join("urgency"), warnings),
         hosts: hosts.into_values().collect(),
     })
 }
@@ -388,5 +389,73 @@ fn comparison(v: &Value) -> Comparison {
                 })
                 .collect()
         }),
+    })
+}
+
+/// The newest `urgency/*.json` by name. If it does not read, the repository has no urgency:
+/// an older export would show figures that are no longer the last word.
+fn load_urgency(dir: &Path, warnings: &mut Vec<String>) -> Option<Urgency> {
+    let (fname, path) = files(dir, ".json").pop()?;
+    let doc = read_object(&path, warnings)?;
+    let p = doc.get("predicate").unwrap_or(&Value::Null);
+    let kev = p
+        .get("rule")
+        .and_then(|r| r.get("kev"))
+        .filter(|k| k.is_object());
+    let hosts = p
+        .get("hosts")
+        .and_then(Value::as_object)
+        .map(|m| {
+            m.iter()
+                .filter(|(_, v)| v.is_object())
+                .map(|(k, v)| (k.clone(), host_urgency(v)))
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(Urgency {
+        generated_at: str_of(p, "generatedAt").unwrap_or_else(|| iso_from_name(&fname)),
+        kev_version: kev.and_then(|k| str_of(k, "catalogVersion")),
+        hosts,
+    })
+}
+
+fn strings(v: Option<&Value>) -> Vec<String> {
+    v.and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|s| s.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn host_urgency(v: &Value) -> HostUrgency {
+    let entries = |key: &str| -> Vec<UrgentEntry> {
+        v.get(key)
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(urgent_entry).collect())
+            .unwrap_or_default()
+    };
+    HostUrgency {
+        scan: str_of(v, "scan"),
+        scan_age_days: v.get("scanAgeDays").and_then(Value::as_i64),
+        coverage: str_of(v, "coverage").unwrap_or_default(),
+        unknown: strings(v.get("unknown")),
+        degraded: strings(v.get("degraded")),
+        urgent: entries("urgent"),
+        exploited_no_fix: entries("exploitedNoFix"),
+    }
+}
+
+fn urgent_entry(v: &Value) -> Option<UrgentEntry> {
+    let c = cve(v)?;
+    Some(UrgentEntry {
+        id: c.id,
+        package: c.package,
+        version: c.version,
+        severity: c.severity,
+        tier: str_of(v, "tier"),
+        action: str_of(v, "action"),
+        reasons: strings(v.get("reasons")),
     })
 }

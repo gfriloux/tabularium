@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use crate::cross::{cover, coverage, cve_index, Cover, Coverage, CveEntry, Outcome};
 use crate::html::{esc, filters, page, slug, table, table_attrs, Nav};
 use crate::model::*;
+use crate::pages::urgency;
 use crate::view::*;
 
 /// Pages sit one directory below the site root.
@@ -162,10 +163,19 @@ fn detail(store: &Store, e: &CveEntry, cov: &Coverage) -> String {
         .rows
         .iter()
         .map(|r| {
+            let mark = store
+                .repos
+                .iter()
+                .find(|repo| repo.name == r.repo)
+                .and_then(|repo| {
+                    let host = repo.hosts.iter().find(|h| h.name == r.host)?;
+                    Some(urgency::marker(repo, host, &e.id, &r.package))
+                })
+                .unwrap_or_default();
             vec![
                 esc(&r.repo),
                 link(&format!("{UP}{}", host_href(&r.repo, &r.host)), &r.host),
-                esc(&r.package),
+                format!("{}{mark}", esc(&r.package)),
                 esc(&r.version),
                 esc(r.tier),
                 esc(r.after_deploy.text()),

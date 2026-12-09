@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use crate::html::{esc, filters, licence_filters, page, table, table_attrs, when, Nav};
 use crate::model::*;
+use crate::pages::urgency;
 use crate::view::*;
 
 /// Pages sit two directories below the site root.
@@ -39,7 +40,7 @@ pub fn render(store: &Store, now: &str) -> Vec<(PathBuf, String)> {
                 let body = format!(
                     "{}\n{}\n{}\n{}",
                     header(repo, host),
-                    cve_section(host),
+                    cve_section(repo, host),
                     components_section(host),
                     deployments_section(repo, host)
                 );
@@ -137,7 +138,7 @@ fn by_severity(a: &Cve, b: &Cve) -> Ordering {
 }
 
 /// One table row: the attributes, then the cells (without the comparison column).
-fn cve_row(c: &Cve, tier: &str, sources: &str) -> (String, Vec<String>) {
+fn cve_row(c: &Cve, tier: &str, sources: &str, mark: &str) -> (String, Vec<String>) {
     let sev = severity_text(c.severity);
     (
         format!(
@@ -152,7 +153,7 @@ fn cve_row(c: &Cve, tier: &str, sources: &str) -> (String, Vec<String>) {
                 esc(&cve_href(&c.id)),
                 esc(&c.id)
             ),
-            esc(&c.package),
+            format!("{}{mark}", esc(&c.package)),
             esc(&c.version),
             esc(tier),
             esc(sources),
@@ -169,18 +170,23 @@ fn sorted<'a>(cves: &'a [Cve]) -> Vec<&'a Cve> {
 /// Rows of the CVEs of a state, sources joined, tier from the sources.
 fn state_rows(cves: &[&Cve]) -> Vec<(String, Vec<String>)> {
     cves.iter()
-        .map(|c| cve_row(c, tier(c), &c.sources.join(", ")))
+        .map(|c| cve_row(c, tier(c), &c.sources.join(", "), ""))
         .collect()
 }
 
 /// Rows of comparison lists: the tier is the list the entry is in.
-fn list_rows(lists: &[(&str, &[Cve])]) -> Vec<(String, Vec<String>)> {
+fn list_rows(
+    lists: &[(&str, &[Cve])],
+    mark: &dyn Fn(&Cve) -> String,
+) -> Vec<(String, Vec<String>)> {
     let mut all: Vec<(&Cve, &str)> = lists
         .iter()
         .flat_map(|(tier, cves)| cves.iter().map(move |c| (c, *tier)))
         .collect();
     all.sort_by(|a, b| by_severity(a.0, b.0));
-    all.into_iter().map(|(c, t)| cve_row(c, t, "")).collect()
+    all.into_iter()
+        .map(|(c, t)| cve_row(c, t, "", &mark(c)))
+        .collect()
 }
 
 fn with_comparison(label: &str, rows: Vec<(String, Vec<String>)>) -> Vec<(String, Vec<String>)> {
@@ -229,7 +235,7 @@ fn p(text: &str) -> String {
     format!("<p>{}</p>", esc(text))
 }
 
-fn cve_section(host: &Host) -> String {
+fn cve_section(repo: &Repo, host: &Host) -> String {
     let body = match (scan_status(host), &host.scan) {
         (ScanStatus::Never, _) | (_, None) => {
             p(&format!("no CVE scan (tabularium cve {})", host.name))
@@ -242,6 +248,8 @@ fn cve_section(host: &Host) -> String {
             filters("cve", true, true, false),
             current(scan),
             fixed(
+                repo,
+                host,
                 "fixed by deploy",
                 "fixed-by-deploy",
                 &scan.deploy,
@@ -250,6 +258,8 @@ fn cve_section(host: &Host) -> String {
                 ("deployed", "main"),
             ),
             fixed(
+                repo,
+                host,
                 "fixed by update",
                 "fixed-by-update",
                 &scan.update_cmp,
@@ -263,7 +273,10 @@ fn cve_section(host: &Host) -> String {
         ]
         .join("\n"),
     };
-    format!("<section id=\"cve\">\n<h2>CVE</h2>\n{body}\n</section>")
+    format!(
+        "<section id=\"cve\">\n<h2>CVE</h2>\n{}\n{body}\n</section>",
+        urgency::section(repo, host)
+    )
 }
 
 fn current(scan: &Scan) -> String {
@@ -285,6 +298,8 @@ fn current(scan: &Scan) -> String {
 
 #[allow(clippy::too_many_arguments)]
 fn fixed(
+    repo: &Repo,
+    host: &Host,
     title: &str,
     id: &str,
     cmp: &Comparison,
@@ -300,11 +315,14 @@ fn fixed(
             p(&unavailable_text(&label, (names.0, from), (names.1, to)))
         ),
         Comparison::Available(d) => {
-            let rows = list_rows(&[
-                ("solid", &d.fixed_solid),
-                ("triage", &d.fixed_triage),
-                ("patch", &d.fixed_patch),
-            ]);
+            let rows = list_rows(
+                &[
+                    ("solid", &d.fixed_solid),
+                    ("triage", &d.fixed_triage),
+                    ("patch", &d.fixed_patch),
+                ],
+                &|c| urgency::marker(repo, host, &c.id, &c.package),
+            );
             format!(
                 "<h3>{} ({}){}</h3>\n{}{}",
                 esc(title),
@@ -343,7 +361,10 @@ fn new_cves(scan: &Scan) -> String {
                 known = true;
                 rows.extend(with_comparison(
                     label,
-                    list_rows(&[("solid", &d.new_solid), ("triage", &d.new_triage)]),
+                    list_rows(
+                        &[("solid", &d.new_solid), ("triage", &d.new_triage)],
+                        &|_| String::new(),
+                    ),
                 ));
             }
         }
@@ -367,7 +388,7 @@ fn uncertain(scan: &Scan) -> String {
         if let Comparison::Available(d) = cmp {
             rows.extend(with_comparison(
                 label,
-                list_rows(&[("uncertain", &d.uncertain)]),
+                list_rows(&[("uncertain", &d.uncertain)], &|_| String::new()),
             ));
         }
     }

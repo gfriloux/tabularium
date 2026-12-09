@@ -14,6 +14,8 @@ pub struct Store {
 pub struct Repo {
     pub name: String,
     pub freshness: Option<Freshness>,
+    /// The newest readable `urgency/*.json`.
+    pub urgency: Option<Urgency>,
     /// Sorted by name.
     pub hosts: Vec<Host>,
 }
@@ -127,4 +129,37 @@ pub struct Host {
     /// Newest first, never empty.
     pub records: Vec<Record>,
     pub scan: Option<Scan>,
+}
+
+/// One CVE of an urgency export.
+#[derive(Debug, Clone)]
+pub struct UrgentEntry {
+    pub id: String,
+    pub package: String,
+    pub version: String,
+    pub severity: Option<f64>,
+    pub tier: Option<String>,
+    pub action: Option<String>,
+    pub reasons: Vec<String>,
+}
+
+/// What `tabularium urgent` concluded about one host.
+#[derive(Debug, Clone)]
+pub struct HostUrgency {
+    /// `generatedAt` of the scan the figures come from.
+    pub scan: Option<String>,
+    pub scan_age_days: Option<i64>,
+    pub coverage: String,
+    pub unknown: Vec<String>,
+    pub degraded: Vec<String>,
+    pub urgent: Vec<UrgentEntry>,
+    pub exploited_no_fix: Vec<UrgentEntry>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Urgency {
+    pub generated_at: String,
+    /// `rule.kev.catalogVersion`, `None` when the catalogue was unavailable.
+    pub kev_version: Option<String>,
+    pub hosts: BTreeMap<String, HostUrgency>,
 }

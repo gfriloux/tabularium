@@ -74,7 +74,7 @@ fn a_host_never_scanned_shows_question_marks_and_never() {
     f.freshness("nixos", "20261107T215211Z", MAIN, HOSTS, INPUTS);
     let index = f.generate().read("index.html");
     let r = row(&index, "nixos", "skitarii");
-    assert_eq!(r.matches(">?<").count(), 3, "{r}");
+    assert_eq!(r.matches(">?<").count(), 5, "{r}");
     assert!(r.contains("never"), "{r}");
     assert!(!r.contains(">0<"), "{r}");
 }
@@ -195,7 +195,7 @@ fn a_scanned_deployed_state_shows_its_cves_when_comparisons_are_unavailable() {
     let index = f.generate().read("index.html");
     let r = row(&index, "nixos", "skitarii");
     assert!(r.contains("skitarii.html#current\">2<"), "{r}");
-    assert_eq!(r.matches("data-num>?<").count(), 2, "{r}");
+    assert_eq!(r.matches("data-num>?<").count(), 4, "{r}");
     assert!(!r.contains("stale scan") && !r.contains("never"), "{r}");
 }
 
@@ -216,7 +216,7 @@ fn a_skipped_deployed_state_is_unavailable_not_stale() {
     );
     let index = f.generate().read("index.html");
     let r = row(&index, "nixos", "skitarii");
-    assert_eq!(r.matches("data-num>?<").count(), 3, "{r}");
+    assert_eq!(r.matches("data-num>?<").count(), 5, "{r}");
     assert!(!r.contains("stale scan") && !r.contains("never"), "{r}");
     assert!(r.contains("2026-11-08 10:27"), "{r}");
 }

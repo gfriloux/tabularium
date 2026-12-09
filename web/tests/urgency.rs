@@ -1,0 +1,437 @@
+mod common;
+use common::*;
+
+const HOSTS: &str = r#"{"skitarii":{"status":"recorded","inputs":{"nixpkgs":{"status":"behind","days":15,"commits":11301}}}}"#;
+const INPUTS: &str = r#"{"nixpkgs":{"branch":"nixos-unstable","upstream":{"status":"behind","days":15,"commits":11301}}}"#;
+/// The scan time of `scanned`, as the urgency export names it.
+const SCAN: &str = "2026-11-08T10:27:06Z";
+const URGENT_ID: &str = "CVE-2026-94300";
+const KEV_ID: &str = "CVE-2026-55555";
+
+/// Deployed state with one fixed-by-deploy CVE and one exploited one.
+fn deployed_states() -> String {
+    format!(
+        r#"{{"deployed":{{"status":"scanned","toplevel":"{S}","cves":[{{"id":"{URGENT_ID}","package":"bind","version":"1.0","severity":"8.1","sources":["a","b"]}},{{"id":"{KEV_ID}","package":"openssl","version":"3.0","severity":"7.5","sources":["a"]}}]}},"main":{{"status":"scanned"}},"update":{{"status":"scanned"}}}}"#
+    )
+}
+
+fn scanned(f: &Fixture) {
+    f.record("nixos", "skitarii", "20261107T213427Z", C, S);
+    f.freshness("nixos", "20261107T215211Z", MAIN, HOSTS, INPUTS);
+    f.cve(
+        "nixos",
+        "skitarii",
+        "20261108T102706Z",
+        MAIN,
+        &deployed_states(),
+        DEPLOY6,
+        UPDATE0,
+    );
+}
+
+fn entry(id: &str, package: &str, severity: &str, extra: &str) -> String {
+    format!(r#"{{"id":"{id}","package":"{package}","version":"1.0","severity":{severity}{extra}}}"#)
+}
+
+fn urgent_entry(id: &str, package: &str) -> String {
+    entry(
+        id,
+        package,
+        "9.8",
+        r#","tier":"solid","action":"deploy","reasons":["severity","KEV"]"#,
+    )
+}
+
+/// A predicate with one host, `skitarii`.
+fn predicate(host_json: &str, kev: &str) -> String {
+    format!(
+        r#"{{"repository":"nixos","generatedAt":"2026-12-01T10:00:00Z","rule":{{"severity":9.0,"kev":{kev}}},"hosts":{{"skitarii":{host_json}}}}}"#
+    )
+}
+
+const KEV: &str = r#"{"catalogVersion":"2026.12.04","count":1200}"#;
+
+fn host_json(scan: &str, unknown: &str, degraded: &str, urgent: &str, exploited: &str) -> String {
+    format!(
+        r#"{{"scan":"{scan}","scanAgeDays":23,"coverage":"covered","unknown":{unknown},"degraded":{degraded},"urgent":[{urgent}],"exploitedNoFix":[{exploited}]}}"#
+    )
+}
+
+fn covered_urgency(f: &Fixture) {
+    let h = host_json(
+        SCAN,
+        "[]",
+        "[]",
+        &urgent_entry(URGENT_ID, "bind"),
+        &entry(KEV_ID, "openssl", "7.5", ""),
+    );
+    f.urgency("nixos", "20261201T100000Z", &predicate(&h, KEV));
+}
+
+/// The `<tr>` line of a host, by its link.
+fn row(index: &str, host: &str) -> String {
+    let needle = format!("href=\"host/nixos/{host}.html\"");
+    index
+        .lines()
+        .find(|l| l.starts_with("<tr") && l.contains(&needle))
+        .unwrap_or_else(|| panic!("no row for {host} in {index}"))
+        .to_string()
+}
+
+/// Cells of a row, tags removed.
+fn cells(row: &str) -> Vec<String> {
+    row.split("<td")
+        .skip(1)
+        .map(|c| {
+            let c = c.split_once('>').unwrap().1;
+            let mut out = String::new();
+            let mut in_tag = false;
+            for ch in c.chars() {
+                match ch {
+                    '<' => in_tag = true,
+                    '>' => in_tag = false,
+                    c if !in_tag => out.push(c),
+                    _ => {}
+                }
+            }
+            out.replace("</td", "")
+        })
+        .collect()
+}
+
+const URGENT_COL: usize = 3;
+const EXPLOITED_COL: usize = 4;
+
+#[test]
+fn fleet_shows_the_urgent_and_exploited_cells() {
+    let f = Fixture::new();
+    scanned(&f);
+    covered_urgency(&f);
+    let index = f.generate().read("index.html");
+    let r = row(&index, "skitarii");
+    assert!(
+        r.contains("<span class=\"warn\"><a href=\"host/nixos/skitarii.html#urgent\">1</a></span>"),
+        "{r}"
+    );
+    assert!(
+        r.contains(
+            "<span class=\"warn\"><a href=\"host/nixos/skitarii.html#exploited\">1</a></span>"
+        ),
+        "{r}"
+    );
+    let c = cells(&r);
+    assert_eq!(c[URGENT_COL], "1", "{r}");
+    assert_eq!(c[EXPLOITED_COL], "1", "{r}");
+    assert!(
+        index.contains("urgency computed 2026-12-01 10:00, KEV catalogue 2026.12.04"),
+        "{index}"
+    );
+}
+
+#[test]
+fn a_zero_figure_is_not_a_warning() {
+    let f = Fixture::new();
+    scanned(&f);
+    let h = host_json(SCAN, "[]", "[]", "", "");
+    f.urgency("nixos", "20261201T100000Z", &predicate(&h, KEV));
+    let r = row(&f.generate().read("index.html"), "skitarii");
+    let c = cells(&r);
+    assert_eq!(c[URGENT_COL], "0", "{r}");
+    assert_eq!(c[EXPLOITED_COL], "0", "{r}");
+    assert!(
+        !r.contains("class=\"warn\"><a href=\"host/nixos/skitarii.html#urgent"),
+        "{r}"
+    );
+}
+
+#[test]
+fn without_the_catalogue_exploited_is_unknown() {
+    let f = Fixture::new();
+    scanned(&f);
+    let h = host_json(SCAN, "[]", "[]", "", "");
+    f.urgency("nixos", "20261201T100000Z", &predicate(&h, "null"));
+    let index = f.generate().read("index.html");
+    let c = cells(&row(&index, "skitarii"));
+    assert_eq!(c[URGENT_COL], "0");
+    assert_eq!(c[EXPLOITED_COL], "?");
+    assert!(index.contains("KEV catalogue unavailable"), "{index}");
+}
+
+#[test]
+fn fleet_without_urgency_export_shows_question_marks_and_says_so() {
+    let f = Fixture::new();
+    scanned(&f);
+    let index = f.generate().read("index.html");
+    let c = cells(&row(&index, "skitarii"));
+    assert_eq!(c[URGENT_COL], "?");
+    assert_eq!(c[EXPLOITED_COL], "?");
+    assert!(
+        index.contains("no urgency computed (tabularium urgent)"),
+        "{index}"
+    );
+}
+
+#[test]
+fn a_scan_newer_than_the_urgency_export_shows_outdated_not_the_old_figure() {
+    let f = Fixture::new();
+    scanned(&f);
+    // The export was computed from an older scan.
+    let h = host_json(
+        "2026-11-07T00:00:00Z",
+        "[]",
+        "[]",
+        &urgent_entry(URGENT_ID, "bind"),
+        &entry(KEV_ID, "openssl", "7.5", ""),
+    );
+    f.urgency("nixos", "20261201T100000Z", &predicate(&h, KEV));
+    let site = f.generate();
+    let index = site.read("index.html");
+    let r = row(&index, "skitarii");
+    let c = cells(&r);
+    assert_eq!(c[URGENT_COL], "outdated (tabularium urgent)", "{r}");
+    assert_eq!(c[EXPLOITED_COL], "-", "{r}");
+    assert!(
+        r.contains("<span class=\"warn\">outdated (tabularium urgent)</span>"),
+        "{r}"
+    );
+    let host = site.read("host/nixos/skitarii.html");
+    assert!(
+        host.contains("urgency outdated (tabularium urgent)"),
+        "{host}"
+    );
+    assert!(!host.contains("id=\"urgent-table\""), "{host}");
+    assert!(!host.contains("[urgent]"), "{host}");
+    let cve = site.read(&format!("cve/{URGENT_ID}.html"));
+    assert!(!cve.contains("[urgent]"), "{cve}");
+}
+
+#[test]
+fn a_host_missing_from_the_export_shows_question_marks() {
+    let f = Fixture::new();
+    scanned(&f);
+    f.record("nixos", "clochette", "20261107T213427Z", C, S);
+    covered_urgency(&f);
+    let index = f.generate().read("index.html");
+    let c = cells(&row(&index, "clochette"));
+    assert_eq!(c[URGENT_COL], "?");
+    assert_eq!(c[EXPLOITED_COL], "?");
+}
+
+#[test]
+fn host_lists_urgent_then_exploited_with_action_and_reason() {
+    let f = Fixture::new();
+    scanned(&f);
+    covered_urgency(&f);
+    let host = f.generate().read("host/nixos/skitarii.html");
+    let urgent = host
+        .find("<h3 id=\"urgent\">urgent (1)</h3>")
+        .expect("urgent");
+    let exploited = host
+        .find("<h3 id=\"exploited\">exploited, no fix (1)</h3>")
+        .expect("exploited");
+    let filters = host.find("<form class=\"filters\"").expect("filters");
+    let current = host.find("<table id=\"current\"").unwrap();
+    assert!(
+        urgent < exploited && exploited < filters && filters < current,
+        "{host}"
+    );
+    let t = &host[host.find("<table id=\"urgent-table\"").unwrap()..];
+    let t = &t[..t.find("</table>").unwrap()];
+    for h in ["severity", "CVE", "package", "version", "action", "why"] {
+        assert!(
+            t.contains(&format!("<th")) && t.contains(&format!(">{h}</th>")),
+            "{h}: {t}"
+        );
+    }
+    assert!(t.contains("bind"), "{t}");
+    assert!(t.contains("deploy"), "{t}");
+    assert!(t.contains("severity, KEV"), "{t}");
+    assert!(t.contains(&format!("cve/{URGENT_ID}.html")), "{t}");
+    let e = &host[host.find("<table id=\"exploited-table\"").unwrap()..];
+    let e = &e[..e.find("</table>").unwrap()];
+    assert!(e.contains("openssl"), "{e}");
+    assert!(!e.contains(">action</th>"), "{e}");
+    // The urgent row carries its marker in the table of fixes.
+    let fixed = &host[host.find("<table id=\"fixed-by-deploy\"").unwrap()..];
+    let fixed = &fixed[..fixed.find("</table>").unwrap()];
+    assert!(
+        fixed.contains("bind <span class=\"warn\">[urgent]</span>"),
+        "{fixed}"
+    );
+    assert!(!fixed.contains("busybox <span"), "{fixed}");
+}
+
+#[test]
+fn host_without_urgency_says_how_to_compute_it() {
+    let f = Fixture::new();
+    scanned(&f);
+    let host = f.generate().read("host/nixos/skitarii.html");
+    assert!(
+        host.contains("no urgency computed (tabularium urgent)"),
+        "{host}"
+    );
+    assert!(!host.contains("id=\"urgent-table\""), "{host}");
+    assert!(!host.contains("id=\"exploited-table\""), "{host}");
+}
+
+#[test]
+fn a_partial_urgency_shows_its_unknown_comparison() {
+    let f = Fixture::new();
+    scanned(&f);
+    let h = host_json(SCAN, r#"["update"]"#, "[]", "", "");
+    f.urgency("nixos", "20261201T100000Z", &predicate(&h, KEV));
+    let c = cells(&row(&f.generate().read("index.html"), "skitarii"));
+    assert_eq!(c[URGENT_COL], "0 [update unknown]");
+    let h = host_json(SCAN, r#"["deploy","update"]"#, "[]", "", "");
+    f.urgency("nixos", "20261202T100000Z", &predicate(&h, KEV));
+    let c = cells(&row(&f.generate().read("index.html"), "skitarii"));
+    assert_eq!(c[URGENT_COL], "?");
+    let h = host_json(SCAN, r#"["deploy"]"#, r#"["update"]"#, "", "");
+    f.urgency("nixos", "20261203T100000Z", &predicate(&h, KEV));
+    let c = cells(&row(&f.generate().read("index.html"), "skitarii"));
+    assert_eq!(c[URGENT_COL], "0 [deploy unknown] [degraded]");
+}
+
+#[test]
+fn a_host_not_covered_by_its_scan_shows_question_marks() {
+    let f = Fixture::new();
+    scanned(&f);
+    let h = format!(
+        r#"{{"scan":"{SCAN}","scanAgeDays":1,"coverage":"stale","unknown":[],"degraded":[]}}"#
+    );
+    f.urgency("nixos", "20261201T100000Z", &predicate(&h, KEV));
+    let c = cells(&row(&f.generate().read("index.html"), "skitarii"));
+    assert_eq!(c[URGENT_COL], "?");
+    assert_eq!(c[EXPLOITED_COL], "?");
+}
+
+#[test]
+fn the_newest_urgency_export_wins() {
+    let f = Fixture::new();
+    scanned(&f);
+    covered_urgency(&f);
+    let h = host_json(SCAN, "[]", "[]", "", "");
+    f.urgency("nixos", "20261202T100000Z", &predicate(&h, KEV));
+    let c = cells(&row(&f.generate().read("index.html"), "skitarii"));
+    assert_eq!(c[URGENT_COL], "0");
+}
+
+#[test]
+fn an_unreadable_newest_urgency_export_is_skipped_with_a_warning() {
+    let f = Fixture::new();
+    scanned(&f);
+    covered_urgency(&f);
+    f.write("nixos/urgency/20261202T100000Z.json", "not json");
+    let site = f.generate();
+    assert!(
+        site.stderr
+            .contains("20261202T100000Z.json is unreadable, skipped"),
+        "{}",
+        site.stderr
+    );
+    let index = site.read("index.html");
+    let c = cells(&row(&index, "skitarii"));
+    assert_eq!(c[URGENT_COL], "?");
+    assert!(
+        index.contains("no urgency computed (tabularium urgent)"),
+        "{index}"
+    );
+}
+
+#[test]
+fn cve_pages_mark_urgent_and_exploited_entries_per_host() {
+    let f = Fixture::new();
+    scanned(&f);
+    covered_urgency(&f);
+    let site = f.generate();
+    let urgent = site.read(&format!("cve/{URGENT_ID}.html"));
+    assert!(
+        urgent.contains("bind <span class=\"warn\">[urgent]</span>"),
+        "{urgent}"
+    );
+    let kev = site.read(&format!("cve/{KEV_ID}.html"));
+    assert!(
+        kev.contains("openssl <span class=\"warn\">[exploited, no fix]</span>"),
+        "{kev}"
+    );
+    assert!(!kev.contains("[urgent]"), "{kev}");
+}
+
+#[test]
+fn markup_in_an_urgency_entry_is_shown_as_text() {
+    let f = Fixture::new();
+    f.record("nixos", "skitarii", "20261107T213427Z", C, S);
+    let evil = r#"a<b>&\"c"#;
+    let states = format!(
+        r#"{{"deployed":{{"status":"scanned","toplevel":"{S}","cves":[{{"id":"CVE-2026-1","package":"{evil}","version":"1.0","severity":"9.9","sources":["a","b"]}}]}},"main":{{"status":"scanned"}},"update":{{"status":"scanned"}}}}"#
+    );
+    let deploy = format!(
+        r#"{{"status":"ok","missingSources":[],"fixed":{{"solid":[{}],"triage":[],"patch":[]}},"new":{{"solid":[],"triage":[]}},"remaining":{{"solid":[],"triage":[]}},"uncertain":[],"kernel":{{"from":1,"to":1}},"bumps":[]}}"#,
+        entry("CVE-2026-1", evil, "9.9", "")
+    );
+    f.cve(
+        "nixos",
+        "skitarii",
+        "20261108T102706Z",
+        MAIN,
+        &states,
+        &deploy,
+        UPDATE0,
+    );
+    let h = host_json(
+        SCAN,
+        "[]",
+        "[]",
+        &urgent_entry("CVE-2026-1", evil),
+        &entry("CVE-2026-1", evil, "9.9", ""),
+    );
+    f.urgency("nixos", "20261201T100000Z", &predicate(&h, KEV));
+    let site = f.generate();
+    for rel in ["host/nixos/skitarii.html", "cve/CVE-2026-1.html"] {
+        let page = site.read(rel);
+        assert!(page.contains("a&lt;b&gt;&amp;&quot;c"), "{rel}: {page}");
+        assert!(!page.contains("a<b>"), "{rel}: {page}");
+    }
+}
+
+#[test]
+fn an_odd_urgency_export_does_not_panic() {
+    let cases = [
+        // hosts is not an object
+        r#"{"generatedAt":"2026-12-01T10:00:00Z","rule":{"kev":null},"hosts":[1,2]}"#.to_string(),
+        // the lists are missing, the severity is not a number
+        format!(
+            r#"{{"generatedAt":"2026-12-01T10:00:00Z","rule":{{"kev":{KEV}}},"hosts":{{"skitarii":{{"scan":"{SCAN}","coverage":"covered","urgent":[{{"id":"CVE-2026-94300","package":"bind","severity":"high","reasons":"KEV"}},{{"nope":1}}]}}}}}}"#
+        ),
+        // the predicate is not an object
+        r#"[1]"#.to_string(),
+        // the host entry is a string
+        r#"{"hosts":{"skitarii":"x"},"rule":"x"}"#.to_string(),
+    ];
+    for (i, case) in cases.iter().enumerate() {
+        let f = Fixture::new();
+        scanned(&f);
+        f.urgency("nixos", "20261201T100000Z", case);
+        let site = f.generate();
+        let index = site.read("index.html");
+        assert!(row(&index, "skitarii").contains("<td"), "case {i}");
+        let host = site.read("host/nixos/skitarii.html");
+        assert!(host.contains("<h2>CVE</h2>"), "case {i}");
+    }
+}
+
+#[test]
+fn an_odd_entry_keeps_its_severity_unknown() {
+    let f = Fixture::new();
+    scanned(&f);
+    let h = format!(
+        r#"{{"scan":"{SCAN}","coverage":"covered","unknown":[],"degraded":[],"urgent":[{}],"exploitedNoFix":[]}}"#,
+        entry(URGENT_ID, "bind", r#""high""#, "")
+    );
+    f.urgency("nixos", "20261201T100000Z", &predicate(&h, KEV));
+    let host = f.generate().read("host/nixos/skitarii.html");
+    assert!(host.contains("<h3 id=\"urgent\">urgent (1)</h3>"), "{host}");
+    let t = &host[host.find("<table id=\"urgent-table\"").unwrap()..];
+    let t = &t[..t.find("</table>").unwrap()];
+    assert!(t.contains("<td class=\"num\" data-num>-</td>"), "{t}");
+}

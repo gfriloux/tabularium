@@ -41,46 +41,79 @@ in {
     # clochette: never scanned
     rec clochette 20261107T213427Z ${C} ${S}
 
+    # keen: covered, one CVE of severity 9.8 fixed by the update (urgent)
+    rec keen 20261107T213427Z ${C} ${S}
+    cvex keen 20261108T102706Z "$main" ${S} "$update0" "$(jq -c '.fixed.solid += [{id: "CVE-2026-98000", package: "openssl", version: "1.0", severity: "9.8"}]' <<<"$update0")"
+    # late: covered, then scanned again after the urgency export
+    rec late 20261107T213427Z ${C} ${S}
+    cvex late 20261108T102706Z "$main" ${S} ${pkgs.lib.escapeShellArg deploy6}
+
+    # The KEV catalogue is a fresh cache: the sandbox has no network.
+    mkdir -p $TABULARIUM_STORE/.kev
+    echo '{"catalogVersion":"2026.12.04","vulnerabilities":[{"cveID":"CVE-2026-99999"}]}' >$TABULARIUM_STORE/.kev/catalogue.json
+    tabularium urgent >/dev/null 2>&1 || true
+    cvex late 20261110T080000Z "$main" ${S} ${pkgs.lib.escapeShellArg deploy6}
+
     tabularium status >status
     tabularium web --out $TMPDIR/site >/dev/null
     # cell <host> <n>: text of the n-th cell of the host's fleet row, tags removed
-    # (1 host, 2 deployed, 3 behind main, 4 CVE, 5 fixed by deploy, 6 fixed by update, 7 scanned, 8 SBOM).
+    # (1 host, 2 deployed, 3 behind main, 4 urgent, 5 exploited no fix, 6 CVE, 7 fixed by deploy,
+    # 8 fixed by update, 9 scanned, 10 SBOM).
     cell() {
       tr -d '\n' <$TMPDIR/site/index.html | sed 's/<tr/\n<tr/g' | grep "host/nixos/$1.html" \
         | sed 's/<\/tr>.*//' | awk -v n="$(($2 + 1))" 'BEGIN { RS = "<td" } NR == n' | sed 's/^[^>]*>//; s/<[^>]*>//g'
     }
+    # urgent_col <host>: the urgent column of `tabularium status` (cells are separated by 2 spaces or more).
+    urgent_col() { grep -E "^$1 " status | head -1 | awk -F ' {2,}' '{ print $5 }'; }
+    # parity <host> <figure>: the site and status give the same urgent cell, and it is <figure>.
+    parity() {
+      test "$(urgent_col "$1")" = "$2" || { echo "$1 status urgent: '$(urgent_col "$1")', expected '$2'" >&2; exit 1; }
+      same "$1" 4 "$2"
+    }
     same() { test "$(cell "$1" "$2")" = "$3" || { echo "$1 cell $2: '$(cell "$1" "$2")', expected '$3'" >&2; exit 1; }; }
 
     grep -Eq '^skitarii .* 6 \(5 triage, 1 patch\) +0 +2026-11-08 10:27$' status
-    grep -Eq '^skitarii +2026-11-07 +2026-10-20 +15 d, 11301 c +\? +6 ' status
+    grep -Eq '^skitarii +2026-11-07 +2026-10-20 +15 d, 11301 c +0 +6 ' status
     same skitarii 2 2026-11-07
     same skitarii 3 '15 d, 11301 c'
-    same skitarii 5 6
-    same skitarii 6 0
-    case "$(cell skitarii 7)" in '2026-11-08 10:27'*) ;; *) echo "skitarii scanned: $(cell skitarii 7)" >&2; exit 1 ;; esac
+    same skitarii 7 6
+    same skitarii 8 0
+    case "$(cell skitarii 9)" in '2026-11-08 10:27'*) ;; *) echo "skitarii scanned: $(cell skitarii 9)" >&2; exit 1 ;; esac
 
     grep -Eq '^RogueLeader .*stale \(redeployed since\)' status
-    same RogueLeader 5 'stale scan'
-    same RogueLeader 6 -
-    for n in 1 2 3 4 5 6 7 8; do
+    same RogueLeader 7 'stale scan'
+    same RogueLeader 8 -
+    for n in 1 2 3 4 5 6 7 8 9 10; do
       if test "$(cell RogueLeader $n)" = 6; then echo "stale scan shown as current" >&2; exit 1; fi
     done
 
     grep -Eq '^pale .* 6 \(5 triage, 1 patch\) \[degraded\] +0 +2026-11-08 10:27$' status
-    same pale 5 '6 [degraded]'
-    same pale 6 0
+    same pale 7 '6 [degraded]'
+    same pale 8 0
 
     grep -Eq '^mute +2026-11-07 +2026-10-20 +\? +\? +\? +\? +2026-11-08 10:27$' status
     same mute 3 '?'
-    same mute 5 '?'
-    same mute 6 '?'
-    same mute 4 0
+    same mute 7 '?'
+    same mute 8 '?'
+    same mute 6 0
 
     grep -Eq '^clochette .* never$' status
-    same clochette 7 never
-    same clochette 4 '?'
-    same clochette 5 '?'
+    same clochette 9 never
+
+    # The urgent cell of the site is the urgent column of status.
+    parity keen 1
+    same keen 5 0
+    parity skitarii 0
+    parity RogueLeader '?'
+    parity clochette '?'
+    parity pale '0 [degraded]'
+    parity mute '?'
+    parity late 'outdated (tabularium urgent)'
+    same late 5 -
+    grep -q 'urgency computed' $TMPDIR/site/index.html
     same clochette 6 '?'
+    same clochette 7 '?'
+    same clochette 8 '?'
   '';
 
   web_usage = mkWeb "web-usage" ''
