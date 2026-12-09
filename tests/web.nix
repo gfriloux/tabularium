@@ -52,7 +52,7 @@ in {
     same() { test "$(cell "$1" "$2")" = "$3" || { echo "$1 cell $2: '$(cell "$1" "$2")', expected '$3'" >&2; exit 1; }; }
 
     grep -Eq '^skitarii .* 6 \(5 triage, 1 patch\) +0 +2026-11-08 10:27$' status
-    grep -Eq '^skitarii +2026-11-07 +2026-10-20 +15 d, 11301 c +6 ' status
+    grep -Eq '^skitarii +2026-11-07 +2026-10-20 +15 d, 11301 c +\? +6 ' status
     same skitarii 2 2026-11-07
     same skitarii 3 '15 d, 11301 c'
     same skitarii 5 6
@@ -70,7 +70,7 @@ in {
     same pale 5 '6 [degraded]'
     same pale 6 0
 
-    grep -Eq '^mute +2026-11-07 +2026-10-20 +\? +\? +\? +2026-11-08 10:27$' status
+    grep -Eq '^mute +2026-11-07 +2026-10-20 +\? +\? +\? +\? +2026-11-08 10:27$' status
     same mute 3 '?'
     same mute 5 '?'
     same mute 6 '?'

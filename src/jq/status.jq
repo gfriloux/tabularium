@@ -2,6 +2,7 @@
 # Run as: jq -r -L <src/jq> --arg host <name or ""> -f status.jq
 
 include "report";
+include "urgency";
 
 def day: if . == null then null else .[0:10] end;
 def minute: if . == null then null else .[0:10] + " " + .[11:16] end;
@@ -42,6 +43,13 @@ def cve_line: "  \(.severity)  \(.id)  \(.package) \(.version)";
        # A deployed state without toplevel was skipped or failed: unavailable, not stale.
        stale: ($c != null and $r != null and $c.states.deployed.toplevel != null
                and $c.states.deployed.toplevel != $s)};
+  # The urgent cell: the figure of `tabularium urgent`, unless the host was scanned again since.
+  def urgent_figure:
+    $in.urgency.predicate.hosts[.name] as $u
+    | if .record == null then "-"
+      elif $u == null then "?"
+      elif $u.scan != .cve.generatedAt then "outdated (tabularium urgent)"
+      else $u | urgent_cell end;
   def row:
     . as $h
     | [ .name,
@@ -51,6 +59,7 @@ def cve_line: "  \(.severity)  \(.id)  \(.package) \(.version)";
          elif $f == null or $f.hosts[$h.name] == null then "?"
          elif ($f.generatedAt // "") < .record.deployedAt then "stale"
          else $f.hosts[$h.name].inputs.nixpkgs | lag end),
+        urgent_figure,
         (if .cve == null then "?" elif .stale then "stale (redeployed since)"
          else .cve.comparisons.deploy | fixed_text end),
         (if .cve == null then "?" elif .stale then "-" else .cve.comparisons.update | fixed_text end),
@@ -59,7 +68,7 @@ def cve_line: "  \(.severity)  \(.id)  \(.package) \(.version)";
            + (if moved(.cve.mainCommit) then " [main moved since scan]" else "" end) end) ];
 
 if $host == "" then
-  ([["host", "deployed", "nixpkgs", "behind main", "CVE fixed by deploy", "by update", "scanned"]]
+  ([["host", "deployed", "nixpkgs", "behind main", "urgent", "CVE fixed by deploy", "by update", "scanned"]]
     + [$in.hosts | keys[] | facts(.) | row] | table),
   "",
   (if $f == null then "nixpkgs (main → upstream): ? (no freshness export)"
@@ -78,11 +87,12 @@ if $host == "" then
       (if length > 5 then "  … \(length - 5) more (tabularium status \($name))" else empty end))
 else
   facts($host) as $x
-  | ($x | row) as [$_, $deployed, $nixpkgs, $behind, $_, $_, $scanned]
+  | ($x | row) as [$_, $deployed, $nixpkgs, $behind, $urgent, $_, $_, $scanned]
   | $host,
     "  deployed     \($deployed) (commit \($x.record.gitCommit[0:7]), nixpkgs \($nixpkgs))",
     "  behind main  \($behind)",
     "  scanned      \($scanned)",
+    "  urgent       \($urgent)",
     "",
     (if $x.cve == null then "no CVE scan (tabularium cve \($host))"
      elif $x.stale then "CVE scan predates the last deploy (tabularium cve \($host))"

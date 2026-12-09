@@ -643,6 +643,8 @@ status_input() {
   {
     echo '{"kind":"freshness"}'
     printf '%s\n' "$freshness"
+    echo '{"kind":"urgency"}'
+    read_export "$(newest "$dir/urgency")"
     for host in $({
       [ ! -d "$dir/deployments" ] || find "$dir/deployments" -mindepth 1 -maxdepth 1 -type d -printf '%f\n'
       jq -r '.predicate.hosts // {} | keys[]' <<<"$freshness" 2>/dev/null || true
@@ -658,9 +660,10 @@ status_input() {
   } | jq -nc --arg main "$main" '
     [inputs] as $s
     | reduce range(0; $s | length; 2) as $i
-        ({main: (if $main == "" then null else $main end), freshness: null, hosts: {}};
+        ({main: (if $main == "" then null else $main end), freshness: null, urgency: null, hosts: {}};
          $s[$i] as $k | $s[$i + 1] as $v
-         | if $k.kind == "freshness" then .freshness = $v else .hosts[$k.host][$k.kind] = $v end)'
+         | if $k.kind == "freshness" then .freshness = $v
+            elif $k.kind == "urgency" then .urgency = $v else .hosts[$k.host][$k.kind] = $v end)'
 }
 
 # Fleet overview, or one host in full, from the stored exports only.
@@ -713,7 +716,7 @@ urgent() {
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   status_input >"$work/input.json"
-  if jq -e '.hosts == {} and .freshness == null' "$work/input.json" >/dev/null; then
+  if jq -e '[.hosts[] | select(.record != null)] | length == 0' "$work/input.json" >/dev/null; then
     echo "tabularium: nothing recorded yet" >&2
     exit 1
   fi

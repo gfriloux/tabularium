@@ -263,4 +263,70 @@ in {
     grep -Eq '^skitarii +0 +2 +' stdout
     jq -e '.predicate.hosts.skitarii.exploitedNoFix | length == 2' $st/urgency/20261109T120000Z.json
   '';
+
+  urgent_freshness_only = mkUrgent "urgent-freshness-only" ''
+    fresh 20261107T215211Z "$main" '{"RogueLeader":{"status":"never-recorded"}}'
+    run urgent
+    [ $rc = 1 ]
+    grep -q 'tabularium: nothing recorded yet' stderr
+    [ ! -d $st/urgency ]
+  '';
+
+  status_urgent_column = mkUrgent "status-urgent-column" ''
+    skitarii "$update0" "$(withfixed '[${fixed "CVE-2026-1" "openssl" "9.8"}]')"
+    fresh 20261107T215211Z "$main" "$behind"
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    [ $rc = 10 ]
+    cell=$(grep -E '^skitarii ' stdout | awk '{print $2}')
+    [ "$cell" = 1 ]
+    tabularium status >status
+    grep -Eq '^host +deployed +nixpkgs +behind main +urgent +CVE fixed by deploy +by update +scanned$' status
+    grep -Eq "^skitarii +2026-11-07 +2026-10-20 +15 d, 11301 c +$cell +0 +1 \(1 solid\) +2026-11-08 10:27$" status
+  '';
+
+  status_urgent_missing = mkUrgent "status-urgent-missing" ''
+    skitarii
+    fresh 20261107T215211Z "$main" "$behind"
+    tabularium status >status
+    grep -Eq '^skitarii +2026-11-07 +2026-10-20 +15 d, 11301 c +\? +0 +0 +2026-11-08 10:27$' status
+  '';
+
+  status_urgent_outdated = mkUrgent "status-urgent-outdated" ''
+    skitarii "$update0" "$(withfixed '[${fixed "CVE-2026-1" "openssl" "9.8"}]')"
+    fresh 20261107T215211Z "$main" "$behind"
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    [ $rc = 10 ]
+    cvex skitarii 20261109T080000Z "$main" ${S} "$update0" "$update0"
+    tabularium status >status
+    grep -E '^skitarii ' status >row
+    grep -Fq 'outdated (tabularium urgent)' row
+    absent '15 d, 11301 c +1 ' row
+    tabularium status skitarii >detail
+    grep -Fxq '  urgent       outdated (tabularium urgent)' detail
+  '';
+
+  status_urgent_host_line = mkUrgent "status-urgent-host-line" ''
+    skitarii "$update0" "$(withfixed '[${fixed "CVE-2026-1" "openssl" "9.8"}]')"
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    [ $rc = 10 ]
+    tabularium status skitarii >detail
+    grep -Fxq '  urgent       1' detail
+  '';
+
+  status_urgent_no_record = mkUrgent "status-urgent-no-record" ''
+    skitarii
+    fresh 20261107T215211Z "$main" '{"RogueLeader":{"status":"never-recorded"}}'
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    [ $rc = 0 ]
+    tabularium status >status
+    grep -Eq '^RogueLeader +never +- +- +- +\? ' status
+  '';
 }
