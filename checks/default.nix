@@ -24,4 +24,5 @@
 // import ../tests/urgency-rule.nix {inherit pkgs;}
 // import ../tests/cve.nix {inherit pkgs;}
 // import ../tests/status.nix {inherit pkgs;}
+// import ../tests/urgent.nix {inherit pkgs;}
 // import ../tests/web.nix {inherit pkgs tabularium;}

@@ -1,0 +1,266 @@
+# tabularium urgent: the rule is tested alone (urgency-rule.nix); here the command, the KEV cache, the export.
+{pkgs}: let
+  inherit (import ./lib.nix {inherit pkgs;}) mkTest;
+  inherit (import ./store-helpers.nix {inherit pkgs;}) S C deploy6 shell;
+  fixed = id: pkg: sev: ''{"id":"${id}","package":"${pkg}","version":"1.0","severity":"${sev}"}'';
+  other = "/nix/store/00000000000000000000000000000001-nixos-system-clochette-26.11.20261020.02c087f";
+  mkUrgent = name: script:
+    mkTest name ''
+      ${shell}
+      export TABULARIUM_NOW=20261109T120000Z
+      # kev <file> <id>...: a KEV catalogue holding these ids.
+      kev() {
+        local f=$1
+        shift
+        jq -n '{catalogVersion: "2026.12.04", vulnerabilities: ($ARGS.positional | map({cveID: .}))}' --args "$@" >"$f"
+      }
+      # withfixed <json array>: update0 with these entries fixed (solid).
+      withfixed() { jq -c --argjson e "$1" '.fixed.solid += $e' <<<"$update0"; }
+      # deployed_with <json array>: the deployed state of skitarii with these CVEs.
+      deployed_with() {
+        jq -nc --arg t ${S} --argjson c "$1" '{deployed: {status: "scanned", toplevel: $t, cves: $c}}'
+      }
+      # run <args>: stdout, stderr and the exit code ($rc) of tabularium.
+      run() {
+        rc=0
+        tabularium "$@" >stdout 2>stderr || rc=$?
+        cat stdout stderr
+      }
+      skitarii() {
+        rec skitarii 20261107T213427Z ${C} ${S}
+        cvex skitarii 20261108T102706Z "$main" ${S} "''${1:-$update0}" "''${2:-$update0}"
+      }
+      ${script}
+    '';
+in {
+  urgent_usage = mkUrgent "urgent-usage" ''
+    run urgent a b
+    [ $rc = 64 ]
+  '';
+
+  urgent_no_record = mkUrgent "urgent-no-record" ''
+    run urgent
+    [ $rc = 1 ]
+    grep -q 'tabularium: nothing recorded yet' stderr
+  '';
+
+  urgent_unknown_host = mkUrgent "urgent-unknown-host" ''
+    skitarii
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent nope
+    [ $rc = 1 ]
+    grep -q 'tabularium: no deployment recorded for nope' stderr
+    [ ! -d $st/urgency ]
+  '';
+
+  urgent_clear = mkUrgent "urgent-clear" ''
+    skitarii ${pkgs.lib.escapeShellArg deploy6}
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    [ $rc = 0 ]
+    grep -Eq '^host +urgent +exploited, no fix +scanned$' stdout
+    grep -Eq '^skitarii +0 +0 +2026-11-08 10:27$' stdout
+    grep -Fxq 'urgent: none' stdout
+    grep -Fxq 'KEV catalogue: 2026.12.04' stdout
+    grep -Eq '^export: .*/nixos/urgency/20261109T120000Z\.json$' stdout
+    [ -f $st/urgency/20261109T120000Z.json ]
+  '';
+
+  urgent_found = mkUrgent "urgent-found" ''
+    skitarii "$update0" "$(withfixed '[${fixed "CVE-2026-1" "openssl" "9.8"}]')"
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    [ $rc = 10 ]
+    grep -Eq '^skitarii +1 +0 +' stdout
+    grep -Fxq 'urgent: 1 host (tabularium urgent <host>)' stdout
+  '';
+
+  urgent_kev = mkUrgent "urgent-kev" ''
+    skitarii "$update0" "$(withfixed '[${fixed "CVE-2026-2" "zlib" "5.0"}]')"
+    kev $TMPDIR/kev.json CVE-2026-2
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    [ $rc = 10 ]
+    grep -Eq '^skitarii +1 +' stdout
+  '';
+
+  urgent_host_detail = mkUrgent "urgent-host-detail" ''
+    rec skitarii 20261107T213427Z ${C} ${S}
+    export states_extra="$(deployed_with '[${fixed "CVE-2026-2" "zlib" "5.0"},${fixed "CVE-2026-3" "libfoo" "8.8"}]')"
+    cvex skitarii 20261108T102706Z "$main" ${S} "$update0" \
+      "$(withfixed '[${fixed "CVE-2026-2" "zlib" "5.0"},${fixed "CVE-2026-1" "openssl" "9.8"}]')"
+    unset states_extra
+    kev $TMPDIR/kev.json CVE-2026-2 CVE-2026-3
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent skitarii
+    [ $rc = 10 ]
+    grep -Fxq 'urgent (2):' stdout
+    grep -Fxq '  9.8  CVE-2026-1  openssl 1.0  update  severity' stdout
+    grep -Fxq '  5.0  CVE-2026-2  zlib 1.0  update  KEV' stdout
+    first=$(grep -n 'CVE-2026-1  ' stdout | cut -d: -f1)
+    second=$(grep -n 'CVE-2026-2  ' stdout | cut -d: -f1)
+    [ "$first" -lt "$second" ]
+    grep -Fxq 'exploited, no fix (1):' stdout
+    grep -Fxq '  8.8  CVE-2026-3  libfoo 1.0  KEV' stdout
+    grep -Fxq '  scanned  2026-11-08 10:27' stdout
+  '';
+
+  urgent_host_clear_fleet_urgent = mkUrgent "urgent-host-clear-fleet-urgent" ''
+    skitarii "$update0" "$(withfixed '[${fixed "CVE-2026-1" "openssl" "9.8"}]')"
+    rec clochette 20261107T213427Z ${C} ${other}
+    cvex clochette 20261108T102706Z "$main" ${other} "$update0"
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent clochette
+    [ $rc = 0 ]
+    jq -e '.predicate.hosts | keys == ["clochette", "skitarii"]' $st/urgency/20261109T120000Z.json
+    jq -e '.predicate.hosts.skitarii.urgent | length == 1' $st/urgency/20261109T120000Z.json
+    TABULARIUM_NOW=20261109T120100Z run urgent skitarii
+    [ $rc = 10 ]
+  '';
+
+  urgent_never_scanned = mkUrgent "urgent-never-scanned" ''
+    rec clochette 20261107T213427Z ${C} ${other}
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    [ $rc = 11 ]
+    grep -Eq '^clochette +\? +\? +never$' stdout
+    grep -Fxq 'urgent: none' stdout
+  '';
+
+  urgent_stale_scan = mkUrgent "urgent-stale-scan" ''
+    skitarii "$update0" "$(withfixed '[${fixed "CVE-2026-1" "openssl" "9.8"}]')"
+    rec skitarii 20261108T120000Z ${C} /nix/store/11111111111111111111111111111111-nixos-system-skitarii-26.11.20261105.f9a75f4
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    [ $rc = 11 ]
+    grep -Eq '^skitarii +\? +\? +stale scan$' stdout
+  '';
+
+  urgent_update_unknown = mkUrgent "urgent-update-unknown" ''
+    skitarii "$update0" '{"status":"unavailable"}'
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    [ $rc = 11 ]
+    grep -Eq '^skitarii +0 \[update unknown\] +0 +' stdout
+  '';
+
+  urgent_degraded = mkUrgent "urgent-degraded" ''
+    skitarii "$(jq -c '.status = "degraded"' <<<"$update0")"
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    [ $rc = 0 ]
+    grep -Eq '^skitarii +0 \[degraded\] +0 +' stdout
+  '';
+
+  urgent_old_scan = mkUrgent "urgent-old-scan" ''
+    rec skitarii 20261030T213427Z ${C} ${S}
+    cvex skitarii 20261101T100000Z "$main" ${S} "$update0"
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    TABULARIUM_NOW=20261110T120000Z run urgent
+    [ $rc = 0 ]
+    grep -Eq '^skitarii +0 +0 +2026-11-01 10:00 \[9 d old\]$' stdout
+  '';
+
+  urgent_kev_offline_cached = mkUrgent "urgent-kev-offline-cached" ''
+    skitarii "$update0" "$(withfixed '[${fixed "CVE-2026-2" "zlib" "5.0"}]')"
+    kev $TMPDIR/kev.json CVE-2026-2
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    [ $rc = 10 ]
+    [ -f $TABULARIUM_STORE/.kev/catalogue.json ]
+    cp stdout first
+    unset FAKE_KEV
+    touch -d '2 days ago' $TABULARIUM_STORE/.kev/catalogue.json
+    TABULARIUM_NOW=20261109T120100Z run urgent
+    [ $rc = 10 ]
+    grep -Fq 'tabularium: KEV catalogue not refreshed, using the copy of 2026.12.04' stderr
+    grep -Fxq 'KEV catalogue: 2026.12.04' stdout
+    grep -Eq '^skitarii +1 +0 +' stdout
+  '';
+
+  urgent_kev_fresh_cache = mkUrgent "urgent-kev-fresh-cache" ''
+    skitarii "$update0" "$(withfixed '[${fixed "CVE-2026-2" "zlib" "5.0"}]')"
+    kev $TMPDIR/kev.json CVE-2026-2
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    [ $rc = 10 ]
+    unset FAKE_KEV
+    TABULARIUM_NOW=20261109T120100Z run urgent
+    [ $rc = 10 ]
+    absent 'not refreshed' stderr
+    absent 'unavailable' stderr
+    grep -Fxq 'KEV catalogue: 2026.12.04' stdout
+  '';
+
+  urgent_kev_unavailable = mkUrgent "urgent-kev-unavailable" ''
+    skitarii
+    run urgent
+    [ $rc = 11 ]
+    grep -Fq 'tabularium: KEV catalogue unavailable' stderr
+    grep -Fxq 'KEV catalogue: unavailable' stdout
+    grep -Eq '^skitarii +0 +\? +' stdout
+    jq -e '.predicate.rule.kev == null' $st/urgency/20261109T120000Z.json
+    # severity alone still makes it urgent: 10 wins over 11.
+    skitarii "$update0" "$(withfixed '[${fixed "CVE-2026-1" "openssl" "9.8"}]')"
+    TABULARIUM_NOW=20261109T120100Z run urgent
+    [ $rc = 10 ]
+    grep -Eq '^skitarii +1 +\? +' stdout
+  '';
+
+  urgent_kev_garbage = mkUrgent "urgent-kev-garbage" ''
+    skitarii "$update0" "$(withfixed '[${fixed "CVE-2026-2" "zlib" "5.0"}]')"
+    kev $TMPDIR/kev.json CVE-2026-2
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    [ $rc = 10 ]
+    touch -d '2 days ago' $TABULARIUM_STORE/.kev/catalogue.json
+    echo '<html>error</html>' >$TMPDIR/garbage.json
+    export FAKE_KEV=$TMPDIR/garbage.json
+    TABULARIUM_NOW=20261109T120100Z run urgent
+    [ $rc = 10 ]
+    grep -Fq 'KEV catalogue not refreshed, using the copy of 2026.12.04' stderr
+    grep -Eq '^skitarii +1 +' stdout
+    jq -e '.catalogVersion == "2026.12.04"' $TABULARIUM_STORE/.kev/catalogue.json
+  '';
+
+  urgent_export_shape = mkUrgent "urgent-export-shape" ''
+    skitarii
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    [ $rc = 0 ]
+    f=$st/urgency/20261109T120000Z.json
+    [ "$(jq -s length $f)" = 1 ]
+    jq -e '.["_type"] == "https://in-toto.io/Statement/v1" and .subject == []
+      and .predicateType == "https://github.com/gfriloux/tabularium/predicates/urgency/v0.1"
+      and .predicate.rule.severity == 9
+      and .predicate.rule.kev == {catalogVersion: "2026.12.04", count: 1}
+      and .predicate.generatedAt == "2026-11-09T12:00:00Z"
+      and .predicate.repository == "nixos"
+      and .predicate.hosts.skitarii.scan == "2026-11-08T10:27:06Z"' $f
+    scan=$(jq -r '.predicate.generatedAt' $st/cve/skitarii/20261108T102706Z.json)
+    [ "$(jq -r '.predicate.hosts.skitarii.scan' $f)" = "$scan" ]
+  '';
+
+  urgent_large_export = mkUrgent "urgent-large-export" ''
+    skitarii
+    f=$(echo $st/cve/skitarii/*.json)
+    jq -c '.predicate.states.deployed.cves = [range(3000) | {id: "CVE-2026-\(.)", package: "p\(.)", version: "1", severity: "5.0"}]' $f >$f.new
+    mv $f.new $f
+    kev $TMPDIR/kev.json CVE-2026-10 CVE-2026-2999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    [ $rc = 0 ]
+    grep -Eq '^skitarii +0 +2 +' stdout
+    jq -e '.predicate.hosts.skitarii.exploitedNoFix | length == 2' $st/urgency/20261109T120000Z.json
+  '';
+}

@@ -9,6 +9,7 @@ usage: tabularium record <host> [--allow-dirty] [--no-sbom] -- <command...>
        tabularium sbom <host> [--build]
        tabularium cve <host> [--no-build] [--osv]
        tabularium status [<host>]
+       tabularium urgent [<host>]
        tabularium web [--out <dir>]
 USAGE
   exit 64
@@ -679,6 +680,67 @@ status() {
   jq -r -L "$TABULARIUM_JQ" --arg host "$host" -f "$TABULARIUM_JQ/status.jq" <<<"$input"
 }
 
+# The KEV catalogue reduced to {catalogVersion, ids}, written in <dir>: prints its path, or nothing
+# when no catalogue is available. The raw download is cached for the whole store, refreshed after 24 h.
+kev_catalogue() {
+  local dir="${TABULARIUM_STORE:-$HOME/.tabularium}/.kev" cache tmp
+  cache=$dir/catalogue.json
+  if [ ! -f "$cache" ] || [ -n "$(find "$cache" -mmin +1440)" ]; then
+    mkdir -p "$dir"
+    tmp=$(mktemp "$dir/.new.XXXXXX")
+    if curl -fsS --max-time 60 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json' >"$tmp" &&
+      jq -e '.catalogVersion and (.vulnerabilities | type == "array")' "$tmp" >/dev/null 2>&1; then
+      mv "$tmp" "$cache"
+    else
+      rm -f "$tmp"
+      if [ -f "$cache" ]; then
+        echo "tabularium: KEV catalogue not refreshed, using the copy of $(jq -r '.catalogVersion' "$cache" 2>/dev/null || echo '?')" >&2
+      fi
+    fi
+  fi
+  if [ -f "$cache" ] && jq -c '{catalogVersion, ids: [.vulnerabilities[].cveID]}' "$cache" >"$1/kev.json" 2>/dev/null; then
+    printf '%s\n' "$1/kev.json"
+  else
+    echo "tabularium: KEV catalogue unavailable" >&2
+  fi
+}
+
+# Is an update urgent? The rule is src/jq/urgency.jq; the whole fleet is computed and exported.
+urgent() {
+  [ "$#" -le 1 ] || usage
+  local host="${1:-}" work ts file kev
+  cd "$(git rev-parse --show-toplevel)"
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  status_input >"$work/input.json"
+  if jq -e '.hosts == {} and .freshness == null' "$work/input.json" >/dev/null; then
+    echo "tabularium: nothing recorded yet" >&2
+    exit 1
+  fi
+  if [ -n "$host" ] && ! jq -e --arg h "$host" '.hosts[$h].record != null' "$work/input.json" >/dev/null; then
+    echo "tabularium: no deployment recorded for $host" >&2
+    exit 1
+  fi
+  kev=$(kev_catalogue "$work")
+  if [ -z "$kev" ]; then
+    kev=$work/null.json
+    echo null >"$kev"
+  fi
+  ts="${TABULARIUM_NOW:-$(date -u +%Y%m%dT%H%M%SZ)}"
+  file=$(store)/urgency/$ts.json
+  jq -c -L "$TABULARIUM_JQ" --slurpfile kev "$kev" --arg repo "$(basename "$PWD")" \
+    --arg now "${ts:0:4}-${ts:4:2}-${ts:6:2}T${ts:9:2}:${ts:11:2}:${ts:13:2}Z" '
+    include "urgency";
+    {"_type": "https://in-toto.io/Statement/v1", subject: [],
+     predicateType: "https://github.com/gfriloux/tabularium/predicates/urgency/v0.1",
+     predicate: urgency($kev[0]; $now; $repo)}' "$work/input.json" >"$work/export.json"
+  write_new "$file" <"$work/export.json"
+  jq -c '.predicate' "$work/export.json" >"$work/predicate.json"
+  jq -r -L "$TABULARIUM_JQ" --arg host "$host" -f "$TABULARIUM_JQ/urgent-report.jq" "$work/predicate.json"
+  echo "export: $file"
+  exit "$(jq -r -L "$TABULARIUM_JQ" --arg host "$host" 'include "urgency"; exit_class($host)' "$work/predicate.json")"
+}
+
 case "${1:-}" in
   last)
     shift
@@ -703,6 +765,10 @@ case "${1:-}" in
   status)
     shift
     status "$@"
+    ;;
+  urgent)
+    shift
+    urgent "$@"
     ;;
   web)
     shift

@@ -98,9 +98,16 @@
     cp "$b.csv" "$3"
     [ ! -f "$b.log" ] || cat "$b.log" >&2
   '';
-  # GitHub API answered from files: $FAKE_GH/<path after https://api.github.com/>.
+  # CISA KEV answered from $FAKE_KEV; GitHub API answered from files: $FAKE_GH/<path after https://api.github.com/>.
   fakeCurl = pkgs.writeShellScriptBin "curl" ''
     url=''${!#}
+    case $url in
+      https://www.cisa.gov/*)
+        [ -n "''${FAKE_KEV:-}" ] && [ -f "$FAKE_KEV" ] || exit 22
+        cat "$FAKE_KEV"
+        exit
+        ;;
+    esac
     f=''${FAKE_GH:-}/''${url#https://api.github.com/}
     [ -n "''${FAKE_GH:-}" ] && [ -f "$f" ] || exit 22
     cat "$f"

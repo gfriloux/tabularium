@@ -88,3 +88,17 @@ def exit_class($host):
     elif .rule.kev == null
          or any($hs[]; .coverage != "covered" or (.unknown | length) > 0) then 11
     else 0 end;
+
+# Cells of the fleet table, shared by the report, status and the site.
+def urgent_cell:
+  if .coverage != "covered" or (.unknown | length) >= 2 then "?"
+  else "\(.urgent | length)"
+    + (if (.unknown | length) > 0 then " [\(.unknown[0]) unknown]" else "" end)
+    + (if (.degraded | length) > 0 then " [degraded]" else "" end) end;
+def exploited_cell($kev_known):
+  if .coverage == "covered" and $kev_known then "\(.exploitedNoFix | length)" else "?" end;
+def scan_cell:
+  if .coverage == "never" then "never"
+  elif .coverage == "stale" then "stale scan"
+  else (.scan[0:10] + " " + .scan[11:16])
+    + (if (.scanAgeDays // 0) > 7 then " [\(.scanAgeDays) d old]" else "" end) end;
