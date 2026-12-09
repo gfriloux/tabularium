@@ -36,7 +36,7 @@ pub fn render(store: &Store, now: &str) -> Vec<(PathBuf, String)> {
     let entries = cve_index(store);
     let mut files = vec![(
         PathBuf::from("cve/index.html"),
-        page("CVE", 1, Nav::Cve, now, &list(&entries, &cov)),
+        page("CVE", 1, Nav::Cve, now, &list(store, &entries, &cov)),
     )];
     files.extend(entries.iter().map(|e| {
         (
@@ -70,7 +70,7 @@ fn is_kernel_entry(e: &CveEntry) -> bool {
     e.packages.iter().all(|p| p == "linux")
 }
 
-fn list(entries: &[CveEntry], cov: &Coverage) -> String {
+fn list(store: &Store, entries: &[CveEntry], cov: &Coverage) -> String {
     let line = format!("<p>{}</p>", esc(&coverage_line(cov)));
     if cov.scanned == 0 {
         return format!(
@@ -110,7 +110,11 @@ fn list(entries: &[CveEntry], cov: &Coverage) -> String {
                 vec![
                     severity_html(e.severity),
                     link(&format!("{}.html", slug(&e.id)), &e.id),
-                    esc(&e.packages.join(", ")),
+                    format!(
+                        "{}{}",
+                        esc(&e.packages.join(", ")),
+                        urgency::list_marker(store, e)
+                    ),
                     hosts.len().to_string(),
                     count(|r| r.after_deploy),
                     count(|r| r.after_update),

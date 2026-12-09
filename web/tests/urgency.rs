@@ -435,3 +435,70 @@ fn an_odd_entry_keeps_its_severity_unknown() {
     let t = &t[..t.find("</table>").unwrap()];
     assert!(t.contains("<td class=\"num\" data-num>-</td>"), "{t}");
 }
+
+/// The `<tr>` of a CVE in the list page.
+fn list_row(index: &str, id: &str) -> String {
+    index
+        .lines()
+        .find(|l| l.starts_with("<tr") && l.contains(&format!("href=\"{id}.html\"")))
+        .unwrap_or_else(|| panic!("no row for {id} in {index}"))
+        .to_string()
+}
+
+#[test]
+fn the_cve_list_marks_urgent_and_exploited_entries() {
+    let f = Fixture::new();
+    scanned(&f);
+    // A second host holds the same CVE, urgent nowhere there.
+    f.record("nixos", "clochette", "20261107T213427Z", C, S);
+    f.cve(
+        "nixos",
+        "clochette",
+        "20261108T102706Z",
+        MAIN,
+        &deployed_states(),
+        DEPLOY6,
+        UPDATE0,
+    );
+    covered_urgency(&f);
+    let index = f.generate().read("cve/index.html");
+    let urgent = list_row(&index, URGENT_ID);
+    assert!(
+        urgent.contains("bind <span class=\"warn\">[urgent]</span>"),
+        "{urgent}"
+    );
+    assert!(!urgent.contains("[exploited"), "{urgent}");
+    let kev = list_row(&index, KEV_ID);
+    assert!(
+        kev.contains("openssl <span class=\"warn\">[exploited, no fix]</span>"),
+        "{kev}"
+    );
+    assert!(!kev.contains("[urgent]"), "{kev}");
+}
+
+#[test]
+fn the_cve_list_has_no_marker_without_a_current_urgency() {
+    let f = Fixture::new();
+    scanned(&f);
+    // Computed from an older scan of the host: outdated.
+    let h = host_json(
+        "2026-11-07T00:00:00Z",
+        "[]",
+        "[]",
+        &urgent_entry(URGENT_ID, "bind"),
+        &entry(KEV_ID, "openssl", "7.5", ""),
+    );
+    f.urgency("nixos", "20261201T100000Z", &predicate(&h, KEV));
+    let index = f.generate().read("cve/index.html");
+    assert!(
+        !index.contains("[urgent]") && !index.contains("[exploited"),
+        "{index}"
+    );
+    let g = Fixture::new();
+    scanned(&g);
+    let index = g.generate().read("cve/index.html");
+    assert!(
+        !index.contains("[urgent]") && !index.contains("[exploited"),
+        "{index}"
+    );
+}

@@ -27,11 +27,36 @@ fn p(text: &str) -> String {
     format!("<p>{}</p>", esc(text))
 }
 
-/// ` [urgent]` after a package, in the colour of a warning, or nothing.
+/// Markers after a package, in the colour of a warning, or nothing.
 pub fn marker(repo: &Repo, host: &Host, id: &str, package: &str) -> String {
-    urgency_mark(repo, host, id, package).map_or(String::new(), |m| {
-        format!(" <span class=\"warn\">{}</span>", esc(m))
-    })
+    marks_html(&urgency_marks(repo, host, id, package))
+}
+
+fn marks_html(marks: &[&str]) -> String {
+    marks
+        .iter()
+        .map(|m| format!(" <span class=\"warn\">{}</span>", esc(m)))
+        .collect()
+}
+
+/// Markers of a CVE of the list page: those of any of its hosts, urgent first.
+pub fn list_marker(store: &Store, e: &crate::cross::CveEntry) -> String {
+    let mut all: Vec<&'static str> = Vec::new();
+    for r in &e.rows {
+        let Some(repo) = store.repos.iter().find(|repo| repo.name == r.repo) else {
+            continue;
+        };
+        let Some(host) = repo.hosts.iter().find(|h| h.name == r.host) else {
+            continue;
+        };
+        for m in urgency_marks(repo, host, &e.id, &r.package) {
+            if !all.contains(&m) {
+                all.push(m);
+            }
+        }
+    }
+    all.sort_by_key(|m| *m != "[urgent]");
+    marks_html(&all)
 }
 
 fn cve_link(id: &str) -> String {

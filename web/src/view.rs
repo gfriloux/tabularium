@@ -145,19 +145,20 @@ pub fn exploited_cell(repo: &Repo, host: &Host) -> String {
     }
 }
 
-/// The marker an entry of a host carries in the lists of CVEs, when the export is current.
-pub fn urgency_mark(repo: &Repo, host: &Host, id: &str, package: &str) -> Option<&'static str> {
+/// The markers an entry of a host carries in the lists of CVEs, urgent first; none unless the
+/// host's urgency is current.
+pub fn urgency_marks(repo: &Repo, host: &Host, id: &str, package: &str) -> Vec<&'static str> {
     let UrgencyState::Current(u) = urgency_state(repo, host) else {
-        return None;
+        return Vec::new();
     };
     let named = |l: &[UrgentEntry]| l.iter().any(|e| e.id == id && e.package == package);
-    if named(&u.urgent) {
-        Some("[urgent]")
-    } else if named(&u.exploited_no_fix) {
-        Some("[exploited, no fix]")
-    } else {
-        None
-    }
+    [
+        (named(&u.urgent), "[urgent]"),
+        (named(&u.exploited_no_fix), "[exploited, no fix]"),
+    ]
+    .into_iter()
+    .filter_map(|(on, m)| on.then_some(m))
+    .collect()
 }
 
 pub fn is_kernel(c: &Cve) -> bool {
