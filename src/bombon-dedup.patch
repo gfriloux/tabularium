@@ -1,0 +1,19 @@
+--- a/rust/transformer/src/cyclonedx.rs
++++ b/rust/transformer/src/cyclonedx.rs
+@@ -188,12 +188,16 @@
+     //
+     // Remove entries with duplicate PURLs, falling back to bom-refs, falling back to the name of
+     // the component.
++    //
++    // Among duplicates, the entry that carries the most metadata is kept: one with a CPE first,
++    // then one with a description. The sort is stable, so the order is otherwise unchanged.
+     pub fn deduplicate(&mut self) {
+         self.0.0 = self
+             .0
+             .0
+             .clone()
+             .into_iter()
++            .sorted_by_key(|c: &Component| (c.cpe.is_none(), c.description.is_none()))
+             .unique_by(|c: &Component| {
+                 c.purl.as_ref().map_or(
+                     c.bom_ref.clone().unwrap_or(c.name.to_string()),

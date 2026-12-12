@@ -8,5 +8,26 @@
 }: let
   fleet = builtins.getFlake "git+file://${repo}?rev=${rev}";
   pkgs = import nixpkgs {system = builtins.currentSystem;};
+  inherit (pkgs) lib;
+  config = fleet.nixosConfigurations.${host}.config;
+  b = import bombon {inherit pkgs;};
+
+  # bombon reads `meta` (CPE, licences, pname and version) only from derivations
+  # it reaches as attribute values. A NixOS toplevel names most of its packages
+  # through string contexts, so they came out bare, their name and version
+  # guessed from the store path. The packages the configuration names are
+  # handed over as values.
+  named = lib.filter lib.isDerivation (
+    config.environment.systemPackages
+    ++ lib.concatMap (u: u.home.packages or []) (lib.attrValues (config.home-manager.users or {}))
+    ++ [config.boot.kernelPackages.kernel]
+  );
+
+  # `extraPaths` of bombon also joins the runtime closure, and would list
+  # outputs that are not on the host. Here it feeds the metadata only.
+  buildBom = b.callPackage (bombon + "/nix/build-bom.nix") {
+    inherit (b.__internal) buildtimeDependencies;
+    runtimeDependencies = drv: _: b.__internal.runtimeDependencies drv [];
+  };
 in
-  (import bombon {inherit pkgs;}).buildBom fleet.nixosConfigurations.${host}.config.system.build.toplevel {}
+  buildBom config.system.build.toplevel {extraPaths = named;}

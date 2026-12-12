@@ -32,12 +32,19 @@
       src = ./web;
       cargoLock.lockFile = ./web/Cargo.lock;
     };
+    # bombon merges components of the same name and version and kept the first
+    # one, sometimes the one without CPE (glibc); the patch keeps the richest.
+    bombonPatched = pkgs.applyPatches {
+      name = "bombon-patched";
+      src = bombon;
+      patches = [./src/bombon-dedup.patch];
+    };
     tabularium = pkgs.writeShellApplication {
       name = "tabularium";
       runtimeInputs = with pkgs; [git jq nix coreutils findutils gnugrep gnused curl miller sbomnix.packages.${system}.default tabulariumWeb];
       runtimeEnv = {
         TABULARIUM_SBOM_NIX = "${./src/sbom.nix}";
-        TABULARIUM_BOMBON = "${bombon}";
+        TABULARIUM_BOMBON = "${bombonPatched}";
         TABULARIUM_NIXPKGS = "${nixpkgs}";
         TABULARIUM_IMPORTANT_NIX = "${./src/important.nix}";
         TABULARIUM_CVE_JQ = "${./src/cve.jq}";
