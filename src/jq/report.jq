@@ -1,13 +1,15 @@
 # Lines shared by `cve` and `status <host>`: one summary line per comparison,
 # optionally the fixed CVEs by tier, then the bumps of important packages.
 
-def report_cve_line: "    \(.severity)  \(.id)  \(.package) \(.version)";
+include "text";
+
+def report_cve_line: "    \(.severity | clean)  \(.id | clean)  \(.package | clean) \(.version | clean)";
 
 def comparison_lines($states; $comparisons; $detail):
   def line($label):
-    if .status == "unavailable" then "\($label): unavailable (\(.why))"
+    if .status == "unavailable" then "\($label): unavailable (\(.why | clean))"
     else "\($label): fixed \([.fixed[] | length] | add) (solid \(.fixed.solid | length), triage \(.fixed.triage | length), patch \(.fixed.patch | length)), new \(.new.solid + .new.triage | length), remaining \(.remaining.solid + .remaining.triage | length), kernel \(.kernel.from) → \(.kernel.to)"
-      + (if .status == "degraded" then " [degraded: \(.missingSources | join(", "))]" else "" end)
+      + (if .status == "degraded" then " [degraded: \(.missingSources | map(clean) | join(", "))]" else "" end)
     end;
   [["deploy", "deployed", "main"], ["update", "main", "update"]][]
   | . as [$c, $from, $to]
@@ -23,4 +25,4 @@ def comparison_lines($states; $comparisons; $detail):
          else empty end),
         (if .bumps == null then "bumps \($from) → \($to): unknown"
          elif .bumps == [] then "bumps \($from) → \($to): none"
-         else "bumps \($from) → \($to):", (.bumps[] | "  \(.name) \(.from) → \(.to)") end));
+         else "bumps \($from) → \($to):", (.bumps[] | "  \(.name | clean) \(.from | clean) → \(.to | clean)") end));

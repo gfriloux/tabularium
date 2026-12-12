@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use crate::cross::{cover, coverage, cve_index, Cover, Coverage, CveEntry, Outcome};
 use crate::html::{esc, filters, page, slug, table, table_attrs, Nav};
 use crate::model::*;
+use crate::pages::urgency;
 use crate::view::*;
 
 /// Pages sit one directory below the site root.
@@ -35,7 +36,7 @@ pub fn render(store: &Store, now: &str) -> Vec<(PathBuf, String)> {
     let entries = cve_index(store);
     let mut files = vec![(
         PathBuf::from("cve/index.html"),
-        page("CVE", 1, Nav::Cve, now, &list(&entries, &cov)),
+        page("CVE", 1, Nav::Cve, now, &list(store, &entries, &cov)),
     )];
     files.extend(entries.iter().map(|e| {
         (
@@ -69,7 +70,7 @@ fn is_kernel_entry(e: &CveEntry) -> bool {
     e.packages.iter().all(|p| p == "linux")
 }
 
-fn list(entries: &[CveEntry], cov: &Coverage) -> String {
+fn list(store: &Store, entries: &[CveEntry], cov: &Coverage) -> String {
     let line = format!("<p>{}</p>", esc(&coverage_line(cov)));
     if cov.scanned == 0 {
         return format!(
@@ -109,7 +110,11 @@ fn list(entries: &[CveEntry], cov: &Coverage) -> String {
                 vec![
                     severity_html(e.severity),
                     link(&format!("{}.html", slug(&e.id)), &e.id),
-                    esc(&e.packages.join(", ")),
+                    format!(
+                        "{}{}",
+                        esc(&e.packages.join(", ")),
+                        urgency::list_marker(store, e)
+                    ),
                     hosts.len().to_string(),
                     count(|r| r.after_deploy),
                     count(|r| r.after_update),
@@ -162,10 +167,19 @@ fn detail(store: &Store, e: &CveEntry, cov: &Coverage) -> String {
         .rows
         .iter()
         .map(|r| {
+            let mark = store
+                .repos
+                .iter()
+                .find(|repo| repo.name == r.repo)
+                .and_then(|repo| {
+                    let host = repo.hosts.iter().find(|h| h.name == r.host)?;
+                    Some(urgency::marker(repo, host, &e.id, &r.package))
+                })
+                .unwrap_or_default();
             vec![
                 esc(&r.repo),
                 link(&format!("{UP}{}", host_href(&r.repo, &r.host)), &r.host),
-                esc(&r.package),
+                format!("{}{mark}", esc(&r.package)),
                 esc(&r.version),
                 esc(r.tier),
                 esc(r.after_deploy.text()),

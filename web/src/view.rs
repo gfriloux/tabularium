@@ -86,6 +86,85 @@ pub fn main_moved(repo: &Repo, host: &Host) -> bool {
         && matches!((&scan.main_commit, &fresh.main_commit), (Some(a), Some(b)) if a != b)
 }
 
+/// What the urgency export says of a host.
+pub enum UrgencyState<'a> {
+    /// No export, or the host is not in it.
+    Absent,
+    /// The scan the export rests on predates the last deploy: nothing is known.
+    Stale,
+    /// The host was scanned again since the export: its figures are old.
+    Outdated,
+    Current(&'a HostUrgency),
+}
+
+pub fn urgency_state<'a>(repo: &'a Repo, host: &Host) -> UrgencyState<'a> {
+    let Some(u) = repo.urgency.as_ref().and_then(|u| u.hosts.get(&host.name)) else {
+        return UrgencyState::Absent;
+    };
+    if scan_status(host) == ScanStatus::Stale {
+        UrgencyState::Stale
+    } else if u.scan.as_deref() != host.scan.as_ref().map(|s| s.generated_at.as_str()) {
+        UrgencyState::Outdated
+    } else {
+        UrgencyState::Current(u)
+    }
+}
+
+pub const OUTDATED: &str = "outdated (tabularium urgent)";
+
+/// The `urgent` cell as text, the one of `urgent_figure` in `status.jq`.
+pub fn urgent_cell(repo: &Repo, host: &Host) -> String {
+    match urgency_state(repo, host) {
+        UrgencyState::Absent | UrgencyState::Stale => "?".to_string(),
+        UrgencyState::Outdated => OUTDATED.to_string(),
+        UrgencyState::Current(u) => {
+            if u.coverage != "covered" || u.unknown.len() >= 2 {
+                return "?".to_string();
+            }
+            let mut s = u.urgent.len().to_string();
+            if let Some(first) = u.unknown.first() {
+                s.push_str(&format!(" [{first} unknown]"));
+            }
+            if !u.degraded.is_empty() {
+                s.push_str(" [degraded]");
+            }
+            s
+        }
+    }
+}
+
+/// The `exploited, no fix` cell as text.
+pub fn exploited_cell(repo: &Repo, host: &Host) -> String {
+    let kev_known = repo
+        .urgency
+        .as_ref()
+        .is_some_and(|u| u.kev_version.is_some());
+    match urgency_state(repo, host) {
+        UrgencyState::Absent | UrgencyState::Stale => "?".to_string(),
+        UrgencyState::Outdated => "-".to_string(),
+        UrgencyState::Current(u) if u.coverage == "covered" && kev_known => {
+            u.exploited_no_fix.len().to_string()
+        }
+        UrgencyState::Current(_) => "?".to_string(),
+    }
+}
+
+/// The markers an entry of a host carries in the lists of CVEs, urgent first; none unless the
+/// host's urgency is current.
+pub fn urgency_marks(repo: &Repo, host: &Host, id: &str, package: &str) -> Vec<&'static str> {
+    let UrgencyState::Current(u) = urgency_state(repo, host) else {
+        return Vec::new();
+    };
+    let named = |l: &[UrgentEntry]| l.iter().any(|e| e.id == id && e.package == package);
+    [
+        (named(&u.urgent), "[urgent]"),
+        (named(&u.exploited_no_fix), "[exploited, no fix]"),
+    ]
+    .into_iter()
+    .filter_map(|(on, m)| on.then_some(m))
+    .collect()
+}
+
 pub fn is_kernel(c: &Cve) -> bool {
     c.package == "linux"
 }
@@ -273,6 +352,7 @@ mod tests {
         let repo = Repo {
             name: "r".into(),
             freshness: Some(freshness),
+            urgency: None,
             hosts: vec![host.clone()],
         };
         (repo, host)

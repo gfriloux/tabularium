@@ -95,7 +95,7 @@ professional choices, so it relies on standards, not ad-hoc formats.
 | Deploy tool | deploy-rs, push from exampleHost | owner |
 | Dirty working tree | **Deploying from a dirty tree is refused.** An explicit escape hatch may exist, and marks the record as `dirty` | owner (accepted proposal) |
 | Who records deployments | The deploy step, not the hosts, into the local `.tabularium` store. Hosts hold no credentials | owner |
-| Data format | **CycloneDX** (1.6+) for SBOM, VEX and compliance; Nix-specific facts as `properties` using the registered `nix:` namespace (nixpkgs manual, `sec-interop.cylonedx-nix`) and a project prefix for what it does not cover | owner |
+| Data format | **CycloneDX** (1.6+) for SBOM and compliance, **OpenVEX** for VEX statements; Nix-specific facts as `properties` using the registered `nix:` namespace (nixpkgs manual, `sec-interop.cylonedx-nix`) and a project prefix for what it does not cover | owner |
 | Envelope | **in-toto statements** for claims about an artifact, so they can be signed later | owner |
 | Future signing | Build signing is a stated future goal. Design must leave room for it | owner |
 | Compliance source | `stc` exports its ANSSI-BP-028 mapping from a Nix evaluation (gfriloux/stc#146); tabularium consumes it and owns the conversion to CycloneDX | owner / designer |
@@ -181,6 +181,10 @@ Each lot is usable on its own.
    [spec](superpowers/specs/2026-11-08-status-cli-design.md). Web view **done** (2026-12-05), see
    [spec](superpowers/specs/2026-12-05-web-view-design.md). API later (separate
    design).
+7. **Urgent updates.** Piece 1, the signal (`tabularium urgent`, `urgent` column of
+   `status` and the site). **Done** (2026-12-07), see
+   [spec](superpowers/specs/2026-12-07-urgent-design.md). Next: the exceptions
+   (OpenVEX, "seen, later"), then the `update` state with every input.
 
 ## Open questions (owner)
 

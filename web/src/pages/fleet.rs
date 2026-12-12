@@ -6,10 +6,12 @@ use crate::html::{esc, page, table, when, Nav};
 use crate::model::*;
 use crate::view::*;
 
-const HEAD: [(&str, bool); 8] = [
+const HEAD: [(&str, bool); 10] = [
     ("host", false),
     ("deployed", false),
     ("behind main", false),
+    ("urgent", true),
+    ("exploited, no fix", true),
     ("CVE", true),
     ("fixed by deploy", true),
     ("fixed by update", true),
@@ -71,10 +73,47 @@ fn repo_block(repo: &Repo) -> String {
     let rows: Vec<Vec<String>> = repo.hosts.iter().map(|h| row(repo, h)).collect();
     let id = format!("fleet-{}", crate::html::slug(&repo.name));
     format!(
-        "<section>\n<h2>{}</h2>\n<p>{hosts}</p>\n<ul>\n{inputs}\n</ul>\n{}\n</section>",
+        "<section>\n<h2>{}</h2>\n<p>{hosts}</p>\n<ul>\n{inputs}\n</ul>\n{}\n<p>{}</p>\n</section>",
         esc(&repo.name),
-        table(&id, &HEAD, &rows)
+        table(&id, &HEAD, &rows),
+        esc(&urgency_line(repo))
     )
+}
+
+fn urgency_line(repo: &Repo) -> String {
+    match &repo.urgency {
+        None => "no urgency computed (tabularium urgent)".to_string(),
+        Some(u) => format!(
+            "urgency computed {}, KEV catalogue {}",
+            when(&u.generated_at),
+            u.kev_version.as_deref().unwrap_or("unavailable")
+        ),
+    }
+}
+
+/// An urgency cell: a figure above 0 is a warning and links to its list on the host page.
+fn urgency_figure(text: &str, href: &str, anchor: &str) -> String {
+    if text == OUTDATED {
+        return warn(text);
+    }
+    let (num, rest) = text.split_once(' ').unwrap_or((text, ""));
+    if num.is_empty() || !num.bytes().all(|b| b.is_ascii_digit()) {
+        return esc(text);
+    }
+    let figure = format!(
+        "{}{}",
+        link(&format!("{href}#{anchor}"), num),
+        if rest.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", esc(rest))
+        }
+    );
+    if num == "0" {
+        figure
+    } else {
+        format!("<span class=\"warn\">{figure}</span>")
+    }
 }
 
 fn row(repo: &Repo, host: &Host) -> Vec<String> {
@@ -97,6 +136,8 @@ fn row(repo: &Repo, host: &Host) -> Vec<String> {
             if degraded { " [degraded]" } else { "" }
         ),
     };
+    let urgent = urgency_figure(&urgent_cell(repo, host), &href, "urgent");
+    let exploited = urgency_figure(&exploited_cell(repo, host), &href, "exploited");
     let current = figure(fig.current, false, "current");
     let (by_deploy, by_update) = if status == ScanStatus::Stale {
         (warn("stale scan"), "-".to_string())
@@ -127,6 +168,8 @@ fn row(repo: &Repo, host: &Host) -> Vec<String> {
         link(&href, &host.name),
         esc(&deployed),
         behind_cell,
+        urgent,
+        exploited,
         current,
         by_deploy,
         by_update,

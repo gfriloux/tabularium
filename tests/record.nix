@@ -39,7 +39,7 @@ in {
   record_dirty_allowed = mkTest "record-dirty-allowed" ''
     echo changed > flake.nix
     tabularium record clochette --allow-dirty -- true
-    jq -e '.predicate.dirty == true' $(find $TABULARIUM_STORE -name '*.json')
+    jq -e '.predicate.dirty == true' $(find $TABULARIUM_STORE/nixos/deployments -name '*.json')
   '';
 
   record_command_fails = mkTest "record-command-fails" ''
@@ -54,7 +54,7 @@ in {
   record_untracked_ok = mkTest "record-untracked-ok" ''
     echo scratch > notes.txt
     tabularium record clochette -- true
-    jq -e '.predicate.dirty == false' $(find $TABULARIUM_STORE -name '*.json')
+    jq -e '.predicate.dirty == false' $(find $TABULARIUM_STORE/nixos/deployments -name '*.json')
   '';
 
   record_from_subdir = mkTest "record-from-subdir" ''

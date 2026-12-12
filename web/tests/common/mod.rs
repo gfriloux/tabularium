@@ -123,6 +123,16 @@ impl Fixture {
         );
     }
 
+    /// An urgency export; `predicate_json` is the whole predicate.
+    pub fn urgency(&self, repo: &str, ts: &str, predicate_json: &str) {
+        self.write(
+            &format!("{repo}/urgency/{ts}.json"),
+            &format!(
+                r#"{{"_type":"https://in-toto.io/Statement/v1","subject":[],"predicateType":"https://github.com/gfriloux/tabularium/predicates/urgency/v0.1","predicate":{predicate_json}}}"#
+            ),
+        );
+    }
+
     /// A CycloneDX SBOM cached for `commit`.
     pub fn sbom(&self, repo: &str, host: &str, commit: &str, components_json: &str) {
         self.write(

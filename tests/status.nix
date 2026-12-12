@@ -20,7 +20,7 @@ in {
     ${skitarii}
     tabularium status >stdout
     cat stdout
-    grep -Eq '^skitarii +2026-11-07 +2026-10-20 +15 d, 11301 c +6 \(5 triage, 1 patch\) +0 +2026-11-08 10:27$' stdout
+    grep -Eq '^skitarii +2026-11-07 +2026-10-20 +15 d, 11301 c +\? +6 \(5 triage, 1 patch\) +0 +2026-11-08 10:27$' stdout
     grep -Eq '^nixpkgs \(main → upstream\): up-to-date \(nixos-unstable, checked 2026-11-07 21:52\)$' stdout
     grep -Eq '^skitarii, fixed by deploy:$' stdout
     grep -Eq '^  8\.1  CVE-2026-94300  bind 1\.0$' stdout
@@ -29,7 +29,7 @@ in {
   status_never_scanned = mkStatus "status-never-scanned" ''
     rec clochette 20261107T213427Z ${C} /nix/store/00000000000000000000000000000000-nixos-system-clochette
     tabularium status >stdout
-    grep -Eq '^clochette +2026-11-07 +\? +\? +\? +\? +never$' stdout
+    grep -Eq '^clochette +2026-11-07 +\? +\? +\? +\? +\? +never$' stdout
   '';
 
   status_stale_redeployed = mkStatus "status-stale-redeployed" ''
@@ -75,7 +75,7 @@ in {
     rec skitarii 20261107T213427Z ${C} ${S}
     cvex skitarii 20261108T102706Z "$main" ${S} '{"status":"unavailable"}'
     tabularium status >stdout
-    grep -Eq '^skitarii +2026-11-07 +2026-10-20 +\? +\? +0 +2026-11-08 10:27$' stdout
+    grep -Eq '^skitarii +2026-11-07 +2026-10-20 +\? +\? +\? +0 +2026-11-08 10:27$' stdout
   '';
 
   status_old_freshness = mkStatus "status-old-freshness" ''
