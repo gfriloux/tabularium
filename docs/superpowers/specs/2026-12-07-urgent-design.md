@@ -205,6 +205,7 @@ catalogue version and the date the urgency was computed.
 | Approach | C |
 | VEX format (piece 2) | OpenVEX |
 | `update` state (piece 3) | simulates an update of every input |
+| Age of a scan and exit 0 | no bound (2026-12-12): without a deployment an old scan is not a fault; the `[N d old]` suffix is enough. The real answer to new CVEs on an unchanged host is to search them from its SBOM, a later piece |
 
 ## Designer's calls (to check)
 
