@@ -6,11 +6,12 @@ use crate::html::{esc, page, table, when, Nav};
 use crate::model::*;
 use crate::view::*;
 
-const HEAD: [(&str, bool); 10] = [
+const HEAD: [(&str, bool); 11] = [
     ("host", false),
     ("deployed", false),
     ("behind main", false),
     ("urgent", true),
+    ("severe, not exposed", true),
     ("exploited, no fix", true),
     ("CVE", true),
     ("fixed by deploy", true),
@@ -137,6 +138,7 @@ fn row(repo: &Repo, host: &Host) -> Vec<String> {
         ),
     };
     let urgent = urgency_figure(&urgent_cell(repo, host), &href, "urgent");
+    let severe = urgency_figure(&severe_cell(repo, host), &href, "severe");
     let exploited = urgency_figure(&exploited_cell(repo, host), &href, "exploited");
     let current = figure(fig.current, false, "current");
     let (by_deploy, by_update) = if status == ScanStatus::Stale {
@@ -159,6 +161,7 @@ fn row(repo: &Repo, host: &Host) -> Vec<String> {
             }
         ),
     };
+    let scanned = format!("{scanned}{}", esc(&images_marker(repo, host)));
     let sbom = match sbom_status(host) {
         SbomStatus::Current(_) => "ok".to_string(),
         SbomStatus::Outdated(..) => warn("outdated"),
@@ -169,6 +172,7 @@ fn row(repo: &Repo, host: &Host) -> Vec<String> {
         esc(&deployed),
         behind_cell,
         urgent,
+        severe,
         exploited,
         current,
         by_deploy,

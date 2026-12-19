@@ -1,6 +1,12 @@
 # Test harness: the real script, built against a fake `nix` so that no test
 # evaluates or builds a NixOS system.
 {pkgs}: let
+  # What exposure.nix returns for a configuration that exposes nothing.
+  noExposure = pkgs.writeText "exposure.json" (builtins.toJSON {
+    deduced = [];
+    corrections = [];
+    images = 0;
+  });
   fakeNix = pkgs.writeShellScriptBin "nix" ''
     # The flake reference (first argument with a '#') and whether an input is overridden.
     ref="" override=false
@@ -47,14 +53,47 @@
             toplevel
             ;;
           *)
-            # nix eval --json <ref>#nixosConfigurations.<host> --apply <important.nix>
             known_host
+            case "$*" in
+              *exposure.nix*)
+                # nix eval --json <ref> --apply <exposure.nix>: $FAKE_NIX_EXPOSURE/<toplevel>.json;
+                # the corrections call (main) takes its .corrections.
+                corrections=false
+                case "$*" in *.corrections*) corrections=true ;; esac
+                fail=''${FAKE_NIX_EXPOSURE_FAIL:-}
+                if [ "$fail" = 1 ] || { [ "$fail" = main ] && [ "$corrections" = true ]; }; then
+                  echo "fake nix: exposure eval failed" >&2
+                  exit 1
+                fi
+                f=''${FAKE_NIX_EXPOSURE:-/nonexistent}/$(basename "$(toplevel)").json
+                [ -f "$f" ] || f=${noExposure}
+                if [ "$corrections" = true ]; then ${pkgs.jq}/bin/jq .corrections "$f"; else cat "$f"; fi
+                exit
+                ;;
+            esac
+            # nix eval --json <ref>#nixosConfigurations.<host> --apply <important.nix>
             f=''${FAKE_NIX_IMPORTANT:-/nonexistent}/$(basename "$(toplevel)").json
             if [ -f "$f" ]; then cat "$f"; else echo '[]'; fi
             ;;
         esac
         ;;
       path-info)
+        if [ "$2" = -r ]; then
+          # nix path-info -r <paths…>: $FAKE_NIX_CLOSURE/<basename> when it exists, else the path;
+          # fails when one path has the basename $FAKE_NIX_PATH_INFO_FAIL.
+          shift 2
+          for p in "$@"; do
+            if [ "$(basename "$p")" = "''${FAKE_NIX_PATH_INFO_FAIL:-}" ]; then
+              echo "fake nix: path-info failed on $p" >&2
+              exit 1
+            fi
+          done
+          for p in "$@"; do
+            f=''${FAKE_NIX_CLOSURE:-/nonexistent}/$(basename "$p")
+            if [ -f "$f" ]; then cat "$f"; else echo "$p"; fi
+          done
+          exit
+        fi
         # Mimics nix 2.34: plain --json is deprecated, format 2 keys by base name under .info.
         [ "$2 $3 $4" = "--json --json-format 2" ] || { echo "fake nix: expected --json --json-format 2" >&2; exit 98; }
         # A path missing from the store is not an error: exit 0 and a null entry.
@@ -119,7 +158,7 @@
       TABULARIUM_SBOM_NIX = "/fake/sbom.nix";
       TABULARIUM_BOMBON = "/fake/bombon";
       TABULARIUM_NIXPKGS = "/fake/nixpkgs";
-      TABULARIUM_IMPORTANT_NIX = "${../src/important.nix}";
+      TABULARIUM_NIX = "${../src}";
       TABULARIUM_CVE_JQ = "${../src/cve.jq}";
       TABULARIUM_JQ = "${../src/jq}";
     };

@@ -74,7 +74,7 @@ fn a_host_never_scanned_shows_question_marks_and_never() {
     f.freshness("nixos", "20261107T215211Z", MAIN, HOSTS, INPUTS);
     let index = f.generate().read("index.html");
     let r = row(&index, "nixos", "skitarii");
-    assert_eq!(r.matches(">?<").count(), 5, "{r}");
+    assert_eq!(r.matches(">?<").count(), 6, "{r}");
     assert!(r.contains("never"), "{r}");
     assert!(!r.contains(">0<"), "{r}");
 }
@@ -195,7 +195,7 @@ fn a_scanned_deployed_state_shows_its_cves_when_comparisons_are_unavailable() {
     let index = f.generate().read("index.html");
     let r = row(&index, "nixos", "skitarii");
     assert!(r.contains("skitarii.html#current\">2<"), "{r}");
-    assert_eq!(r.matches("data-num>?<").count(), 4, "{r}");
+    assert_eq!(r.matches("data-num>?<").count(), 5, "{r}");
     assert!(!r.contains("stale scan") && !r.contains("never"), "{r}");
 }
 
@@ -216,7 +216,31 @@ fn a_skipped_deployed_state_is_unavailable_not_stale() {
     );
     let index = f.generate().read("index.html");
     let r = row(&index, "nixos", "skitarii");
-    assert_eq!(r.matches("data-num>?<").count(), 5, "{r}");
+    assert_eq!(r.matches("data-num>?<").count(), 6, "{r}");
     assert!(!r.contains("stale scan") && !r.contains("never"), "{r}");
     assert!(r.contains("2026-11-08 10:27"), "{r}");
+}
+
+#[test]
+fn fleet_marks_images_not_scanned() {
+    let f = Fixture::new();
+    f.record("nixos", "skitarii", "20261107T213427Z", C, S);
+    f.freshness("nixos", "20261107T215211Z", MAIN, HOSTS, INPUTS);
+    f.cve(
+        "nixos",
+        "skitarii",
+        "20261108T102706Z",
+        MAIN,
+        &states(S),
+        DEPLOY6,
+        UPDATE0,
+    );
+    f.urgency(
+        "nixos",
+        "20261201T100000Z",
+        r#"{"generatedAt":"2026-12-01T10:00:00Z","rule":{"kev":null},"hosts":{"skitarii":{"scan":"2026-11-08T10:27:06Z","coverage":"covered","unknown":[],"degraded":[],"urgent":[],"exploitedNoFix":[],"images":6}}}"#,
+    );
+    let index = f.generate().read("index.html");
+    let r = row(&index, "nixos", "skitarii");
+    assert!(r.contains("6 images not scanned"), "{r}");
 }

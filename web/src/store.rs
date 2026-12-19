@@ -444,6 +444,17 @@ fn host_urgency(v: &Value) -> HostUrgency {
         degraded: strings(v.get("degraded")),
         urgent: entries("urgent"),
         exploited_no_fix: entries("exploitedNoFix"),
+        severe_not_exposed: entries("severeNotExposed"),
+        exposure_known: match v.get("exposure").and_then(Value::as_str) {
+            Some("known") => Some(true),
+            Some("unknown") => Some(false),
+            _ => None,
+        },
+        exposure_entries: v
+            .get("exposureEntries")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(exposure_entry).collect()),
+        images: v.get("images").and_then(Value::as_u64),
     }
 }
 
@@ -457,5 +468,16 @@ fn urgent_entry(v: &Value) -> Option<UrgentEntry> {
         tier: str_of(v, "tier"),
         action: str_of(v, "action"),
         reasons: strings(v.get("reasons")),
+        via: strings(v.get("via")),
+    })
+}
+
+fn exposure_entry(v: &Value) -> Option<ExposureEntry> {
+    Some(ExposureEntry {
+        name: str_of(v, "name")?,
+        package: str_of(v, "package"),
+        exposed: v.get("exposed").and_then(Value::as_bool).unwrap_or(false),
+        origin: str_of(v, "origin").unwrap_or_default(),
+        reason: str_of(v, "reason"),
     })
 }

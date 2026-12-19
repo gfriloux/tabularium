@@ -23,6 +23,8 @@ const EXPLOITED_HEAD: [(&str, bool); 5] = [
     ("why", false),
 ];
 
+const EXPOSURE_HEAD: [(&str, bool); 3] = [("name", false), ("exposure", false), ("why", false)];
+
 fn p(text: &str) -> String {
     format!("<p>{}</p>", esc(text))
 }
@@ -87,11 +89,65 @@ fn rows(
 }
 
 fn reasons(e: &UrgentEntry) -> String {
-    if e.reasons.is_empty() {
+    let mut s = if e.reasons.is_empty() {
         "-".to_string()
     } else {
         e.reasons.join(", ")
+    };
+    if !e.via.is_empty() {
+        s.push_str(&format!(" via {}", e.via.join(", ")));
     }
+    s
+}
+
+/// The `severe, not exposed` list, or the sentence saying why its figure is `?`.
+fn severe(repo: &Repo, host: &Host, u: &HostUrgency) -> String {
+    if urgent_cell(repo, host) == "?" || u.exposure_known != Some(true) {
+        let why = if u.exposure_entries.is_none() {
+            format!("exposure unknown, rescan: tabularium cve {}", host.name)
+        } else {
+            "exposure incomplete".to_string()
+        };
+        return p(&format!("severe, not exposed: ? ({why})"));
+    }
+    format!(
+        "<h3 id=\"severe\">severe, not exposed ({})</h3>\n{}",
+        u.severe_not_exposed.len(),
+        table(
+            "severe-table",
+            &URGENT_HEAD,
+            &rows(&u.severe_not_exposed, true, &reasons)
+        )
+    )
+}
+
+/// The exposure table; "nothing exposed" only when the exposure is known
+/// (unreadable entries are filtered out of the list).
+fn exposure_table(entries: &[ExposureEntry], known: bool) -> String {
+    if entries.is_empty() && known {
+        return format!(
+            "<h3 id=\"exposure\">exposure</h3>\n{}",
+            p("exposure: nothing exposed")
+        );
+    }
+    let rows: Vec<Vec<String>> = entries
+        .iter()
+        .map(|e| {
+            vec![
+                esc(&e.name),
+                esc(if e.exposed { "exposed" } else { "not exposed" }),
+                if e.origin == "deduced" {
+                    esc("deduced")
+                } else {
+                    esc(&format!("\"{}\"", e.reason.as_deref().unwrap_or("")))
+                },
+            ]
+        })
+        .collect();
+    format!(
+        "<h3 id=\"exposure\">exposure</h3>\n{}",
+        table("exposure-table", &EXPOSURE_HEAD, &rows)
+    )
 }
 
 /// The two lists, or the sentence saying why there is none.
@@ -154,5 +210,12 @@ pub fn section(repo: &Repo, host: &Host) -> String {
             p("KEV catalogue unavailable")
         )
     };
-    format!("{urgent}\n{exploited}")
+    let mut out = vec![urgent, severe(repo, host, u), exploited];
+    if let Some(entries) = &u.exposure_entries {
+        out.push(exposure_table(entries, u.exposure_known == Some(true)));
+    }
+    if let Some(n) = u.images.filter(|n| *n > 0) {
+        out.push(p(&format!("containers: {n} images declared, not scanned")));
+    }
+    out.join("\n")
 }

@@ -100,7 +100,8 @@ fn cells(row: &str) -> Vec<String> {
 }
 
 const URGENT_COL: usize = 3;
-const EXPLOITED_COL: usize = 4;
+const SEVERE_COL: usize = 4;
+const EXPLOITED_COL: usize = 5;
 
 #[test]
 fn fleet_shows_the_urgent_and_exploited_cells() {
@@ -540,4 +541,178 @@ fn a_redeploy_after_the_urgency_export_shows_question_marks_everywhere() {
             assert!(!cve.contains("[exploited, no fix]"), "{cve}");
         }
     }
+}
+
+fn exposed_host(extra: &str) -> String {
+    format!(
+        r#"{{"scan":"{SCAN}","scanAgeDays":23,"coverage":"covered","unknown":[],"degraded":[],"urgent":[{}],"exploitedNoFix":[],{extra}}}"#,
+        entry(
+            URGENT_ID,
+            "bind",
+            "9.8",
+            r#","tier":"solid","action":"deploy","reasons":["severity"],"via":["openssh","sshd"]"#
+        )
+    )
+}
+
+const EXPOSURE_FIELDS: &str = r#""exposure":"known","severeNotExposed":[{"id":"CVE-2026-1","package":"zlib","version":"1.0","severity":9.1,"tier":"solid","action":"deploy"}],"exposureEntries":[{"name":"ssh","package":"openssh","exposed":true,"origin":"deduced","reason":null},{"name":"web","exposed":false,"origin":"declared","reason":"<b>behind vpn</b>"},{"severity":1},7],"images":6"#;
+
+#[test]
+fn reads_exposure_fields() {
+    let f = Fixture::new();
+    scanned(&f);
+    f.urgency(
+        "nixos",
+        "20261201T100000Z",
+        &predicate(&exposed_host(EXPOSURE_FIELDS), KEV),
+    );
+    let site = f.generate();
+    let r = row(&site.read("index.html"), "skitarii");
+    let c = cells(&r);
+    assert_eq!(c[SEVERE_COL], "1", "{r}");
+    assert!(
+        r.contains("<a href=\"host/nixos/skitarii.html#severe\">1</a>"),
+        "{r}"
+    );
+    assert!(r.contains("[6 images not scanned]"), "{r}");
+    let p = site.read("host/nixos/skitarii.html");
+    assert!(p.contains("via openssh, sshd"), "{p}");
+    assert!(
+        p.contains("<h3 id=\"severe\">severe, not exposed (1)</h3>"),
+        "{p}"
+    );
+    assert!(p.contains("CVE-2026-1"), "{p}");
+    assert!(
+        p.contains("containers: 6 images declared, not scanned"),
+        "{p}"
+    );
+}
+
+#[test]
+fn old_export_reads_without_exposure() {
+    let f = Fixture::new();
+    scanned(&f);
+    covered_urgency(&f);
+    let site = f.generate();
+    let r = row(&site.read("index.html"), "skitarii");
+    assert_eq!(cells(&r)[SEVERE_COL], "?", "{r}");
+    assert!(!r.contains("images not scanned"), "{r}");
+    let p = site.read("host/nixos/skitarii.html");
+    assert!(!p.contains("id=\"severe\""), "{p}");
+    assert!(!p.contains("id=\"exposure\""), "{p}");
+    assert!(
+        p.contains("severe, not exposed: ? (exposure unknown, rescan: tabularium cve skitarii)"),
+        "{p}"
+    );
+}
+
+#[test]
+fn ignores_malformed_exposure() {
+    let f = Fixture::new();
+    scanned(&f);
+    f.urgency(
+        "nixos",
+        "20261201T100000Z",
+        &predicate(&exposed_host(EXPOSURE_FIELDS), KEV),
+    );
+    let p = f.generate().read("host/nixos/skitarii.html");
+    // 3 valid-or-skipped: only the two entries with a name become rows.
+    assert_eq!(p.matches("<td>ssh</td>").count(), 1, "{p}");
+    assert_eq!(p.matches("<td>web</td>").count(), 1, "{p}");
+}
+
+#[test]
+fn exposure_table_escapes_and_labels() {
+    let f = Fixture::new();
+    scanned(&f);
+    f.urgency(
+        "nixos",
+        "20261201T100000Z",
+        &predicate(&exposed_host(EXPOSURE_FIELDS), KEV),
+    );
+    let p = f.generate().read("host/nixos/skitarii.html");
+    assert!(p.contains("deduced"), "{p}");
+    assert!(p.contains("not exposed"), "{p}");
+    assert!(
+        p.contains("&quot;&lt;b&gt;behind vpn&lt;/b&gt;&quot;")
+            || p.contains("\"&lt;b&gt;behind vpn&lt;/b&gt;\""),
+        "{p}"
+    );
+    assert!(!p.contains("<b>behind vpn"), "{p}");
+}
+
+#[test]
+fn incomplete_exposure_shows_the_table_not_the_list() {
+    let f = Fixture::new();
+    scanned(&f);
+    let extra = r#""exposure":"unknown","severeNotExposed":[],"exposureEntries":[{"name":"ssh","exposed":true,"origin":"deduced"}]"#;
+    f.urgency(
+        "nixos",
+        "20261201T100000Z",
+        &predicate(&exposed_host(extra), KEV),
+    );
+    let site = f.generate();
+    let r = row(&site.read("index.html"), "skitarii");
+    assert_eq!(cells(&r)[SEVERE_COL], "?", "{r}");
+    let p = site.read("host/nixos/skitarii.html");
+    assert!(
+        p.contains("severe, not exposed: ? (exposure incomplete)"),
+        "{p}"
+    );
+    assert!(p.contains("id=\"exposure\""), "{p}");
+    assert!(!p.contains("id=\"severe\""), "{p}");
+}
+
+#[test]
+fn outdated_urgency_hides_the_severe_figure_and_the_marker() {
+    let f = Fixture::new();
+    scanned(&f);
+    let h = exposed_host(EXPOSURE_FIELDS).replace(SCAN, "2026-11-07T00:00:00Z");
+    f.urgency("nixos", "20261201T100000Z", &predicate(&h, KEV));
+    let r = row(&f.generate().read("index.html"), "skitarii");
+    assert_eq!(cells(&r)[SEVERE_COL], "-", "{r}");
+    assert!(!r.contains("images not scanned"), "{r}");
+}
+
+#[test]
+fn fleet_has_severe_not_exposed_column() {
+    let f = Fixture::new();
+    scanned(&f);
+    covered_urgency(&f);
+    let index = f.generate().read("index.html");
+    let u = index.find("<th").map(|_| &index[..]).unwrap();
+    let a = u.find(">urgent<").expect("urgent head");
+    let b = u.find(">severe, not exposed<").expect("severe head");
+    let c = u.find(">exploited, no fix<").expect("exploited head");
+    assert!(a < b && b < c, "{index}");
+}
+
+#[test]
+fn an_empty_known_exposure_says_nothing_exposed() {
+    let f = Fixture::new();
+    scanned(&f);
+    let extra = r#""exposure":"known","severeNotExposed":[],"exposureEntries":[],"images":0"#;
+    f.urgency(
+        "nixos",
+        "20261201T100000Z",
+        &predicate(&exposed_host(extra), KEV),
+    );
+    let p = f.generate().read("host/nixos/skitarii.html");
+    assert!(p.contains("<p>exposure: nothing exposed</p>"), "{p}");
+    assert!(!p.contains("exposure-table"), "{p}");
+}
+
+#[test]
+fn an_empty_unknown_exposure_does_not_say_nothing_exposed() {
+    let f = Fixture::new();
+    scanned(&f);
+    let extra = r#""exposure":"unknown","severeNotExposed":[],"exposureEntries":[],"images":0"#;
+    f.urgency(
+        "nixos",
+        "20261201T100000Z",
+        &predicate(&exposed_host(extra), KEV),
+    );
+    let p = f.generate().read("host/nixos/skitarii.html");
+    assert!(!p.contains("nothing exposed"), "{p}");
+    assert!(p.contains("id=\"exposure\""), "{p}");
 }

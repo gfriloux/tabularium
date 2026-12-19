@@ -149,6 +149,31 @@ pub fn exploited_cell(repo: &Repo, host: &Host) -> String {
     }
 }
 
+/// The `severe, not exposed` cell as text, the one of `severe_cell` in `urgency.jq`.
+pub fn severe_cell(repo: &Repo, host: &Host) -> String {
+    match urgency_state(repo, host) {
+        UrgencyState::Absent | UrgencyState::Stale => "?".to_string(),
+        UrgencyState::Outdated => "-".to_string(),
+        UrgencyState::Current(u) => {
+            if urgent_cell(repo, host) == "?" || u.exposure_known != Some(true) {
+                "?".to_string()
+            } else {
+                u.severe_not_exposed.len().to_string()
+            }
+        }
+    }
+}
+
+/// ` [N images not scanned]`-style marker of the host's row, empty unless the urgency is current.
+pub fn images_marker(repo: &Repo, host: &Host) -> String {
+    match urgency_state(repo, host) {
+        UrgencyState::Current(u) if u.images.unwrap_or(0) > 0 => {
+            format!(" [{} images not scanned]", u.images.unwrap_or(0))
+        }
+        _ => String::new(),
+    }
+}
+
 /// The markers an entry of a host carries in the lists of CVEs, urgent first; none unless the
 /// host's urgency is current.
 pub fn urgency_marks(repo: &Repo, host: &Host, id: &str, package: &str) -> Vec<&'static str> {

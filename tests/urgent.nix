@@ -26,6 +26,26 @@
         tabularium "$@" >stdout 2>stderr || rc=$?
         cat stdout stderr
       }
+      # exposed_states <images> [<reason>] [<via name>]: deployed and main states of skitarii that expose a service
+      # (its closure holds openssl), hide another one, and declare <images> container images.
+      exposed_states() {
+        jq -nc --arg t ${S} --argjson n "$1" --arg r "''${2:-behind a proxy}" --arg v "''${3:-openssh}" '
+          {corrections: "abc", images: $n, entries: [
+            {name: $v, package: "openssh", version: "1", exposed: true, origin: "deduced", reason: null,
+             closure: [{name: "openssl", version: "1"}]},
+            {name: "nginx", package: "nginx", version: "1", exposed: false, origin: "declared", reason: $r, closure: []}]} as $e
+          | {deployed: {status: "scanned", toplevel: $t, exposure: $e}, main: {status: "scanned", exposure: $e}}'
+      }
+      # A scan of skitarii: openssl 9.8 (exposed), zlib 9.5 and libfoo 9.1 (not exposed) fixed by the update.
+      severe_scan() {
+        rec skitarii 20261107T213427Z ${C} ${S}
+        export states_extra="$(exposed_states "$@")"
+        cvex skitarii 20261108T102706Z "$main" ${S} "$update0" \
+          "$(withfixed '[${fixed "CVE-2026-1" "openssl" "9.8"},${fixed "CVE-2026-4" "zlib" "9.5"},${fixed "CVE-2026-5" "libfoo" "9.1"}]')"
+        unset states_extra
+        kev $TMPDIR/kev.json CVE-2026-999
+        export FAKE_KEV=$TMPDIR/kev.json
+      }
       skitarii() {
         rec skitarii 20261107T213427Z ${C} ${S}
         cvex skitarii 20261108T102706Z "$main" ${S} "''${1:-$update0}" "''${2:-$update0}"
@@ -60,8 +80,8 @@ in {
     export FAKE_KEV=$TMPDIR/kev.json
     run urgent
     [ $rc = 0 ]
-    grep -Eq '^host +urgent +exploited, no fix +scanned$' stdout
-    grep -Eq '^skitarii +0 +0 +2026-11-08 10:27$' stdout
+    grep -Eq '^host +urgent +severe, not exposed +exploited, no fix +scanned$' stdout
+    grep -Eq '^skitarii +0 +\? +0 +2026-11-08 10:27$' stdout
     grep -Fxq 'urgent: none' stdout
     grep -Fxq 'KEV catalogue: 2026.12.04' stdout
     grep -Eq '^export: .*/nixos/urgency/20261109T120000Z\.json$' stdout
@@ -74,7 +94,7 @@ in {
     export FAKE_KEV=$TMPDIR/kev.json
     run urgent
     [ $rc = 10 ]
-    grep -Eq '^skitarii +1 +0 +' stdout
+    grep -Eq '^skitarii +1 +\? +0 +' stdout
     grep -Fxq 'urgent: 1 host (tabularium urgent <host>)' stdout
   '';
 
@@ -128,7 +148,7 @@ in {
     export FAKE_KEV=$TMPDIR/kev.json
     run urgent
     [ $rc = 11 ]
-    grep -Eq '^clochette +\? +\? +never$' stdout
+    grep -Eq '^clochette +\? +\? +\? +never$' stdout
     grep -Fxq 'urgent: none' stdout
   '';
 
@@ -139,7 +159,7 @@ in {
     export FAKE_KEV=$TMPDIR/kev.json
     run urgent
     [ $rc = 11 ]
-    grep -Eq '^skitarii +\? +\? +stale scan$' stdout
+    grep -Eq '^skitarii +\? +\? +\? +stale scan$' stdout
   '';
 
   urgent_update_unknown = mkUrgent "urgent-update-unknown" ''
@@ -148,7 +168,7 @@ in {
     export FAKE_KEV=$TMPDIR/kev.json
     run urgent
     [ $rc = 11 ]
-    grep -Eq '^skitarii +0 \[update unknown\] +0 +' stdout
+    grep -Eq '^skitarii +0 \[update unknown\] +\? +0 +' stdout
   '';
 
   urgent_degraded = mkUrgent "urgent-degraded" ''
@@ -157,7 +177,7 @@ in {
     export FAKE_KEV=$TMPDIR/kev.json
     run urgent
     [ $rc = 0 ]
-    grep -Eq '^skitarii +0 \[degraded\] +0 +' stdout
+    grep -Eq '^skitarii +0 \[degraded\] +\? +0 +' stdout
   '';
 
   urgent_old_scan = mkUrgent "urgent-old-scan" ''
@@ -167,7 +187,7 @@ in {
     export FAKE_KEV=$TMPDIR/kev.json
     TABULARIUM_NOW=20261110T120000Z run urgent
     [ $rc = 0 ]
-    grep -Eq '^skitarii +0 +0 +2026-11-01 10:00 \[9 d old\]$' stdout
+    grep -Eq '^skitarii +0 +\? +0 +2026-11-01 10:00 \[9 d old\]$' stdout
   '';
 
   urgent_kev_offline_cached = mkUrgent "urgent-kev-offline-cached" ''
@@ -184,7 +204,7 @@ in {
     [ $rc = 10 ]
     grep -Fq 'tabularium: KEV catalogue not refreshed, using the copy of 2026.12.04' stderr
     grep -Fxq 'KEV catalogue: 2026.12.04' stdout
-    grep -Eq '^skitarii +1 +0 +' stdout
+    grep -Eq '^skitarii +1 +\? +0 +' stdout
   '';
 
   urgent_kev_fresh_cache = mkUrgent "urgent-kev-fresh-cache" ''
@@ -260,7 +280,7 @@ in {
     export FAKE_KEV=$TMPDIR/kev.json
     run urgent
     [ $rc = 0 ]
-    grep -Eq '^skitarii +0 +2 +' stdout
+    grep -Eq '^skitarii +0 +\? +2 +' stdout
     jq -e '.predicate.hosts.skitarii.exploitedNoFix | length == 2' $st/urgency/20261109T120000Z.json
   '';
 
@@ -356,8 +376,8 @@ in {
     export FAKE_KEV=$TMPDIR/kev.json
     run urgent
     [ $rc = 11 ]
-    grep -Eq '^ghost +\? +\? +never$' stdout
-    grep -Eq '^skitarii +0 +0 +' stdout
+    grep -Eq '^ghost +\? +\? +\? +never$' stdout
+    grep -Eq '^skitarii +0 +\? +0 +' stdout
     jq -e '.predicate.hosts.ghost.coverage == "no record"' $st/urgency/20261109T120000Z.json
     run urgent ghost
     [ $rc = 1 ]
@@ -390,7 +410,7 @@ in {
     export FAKE_KEV=$TMPDIR/kev.json
     run urgent
     [ $rc = 11 ]
-    grep -Eq '^skitarii +\? +\? +2026-11-08 10:27$' stdout
+    grep -Eq '^skitarii +\? +\? +\? +2026-11-08 10:27$' stdout
     jq -e '.predicate.hosts.skitarii.coverage == "not scanned"' $st/urgency/20261109T120000Z.json
   '';
 
@@ -481,5 +501,150 @@ in {
     grep -Fq 'x?[31my' detail
     n=$(grep -c "$(printf '\033')" detail || true)
     [ "$n" = 0 ]
+  '';
+
+  urgent_severe_column = mkUrgent "urgent-severe-column" ''
+    severe_scan 6
+    run urgent
+    [ $rc = 10 ]
+    grep -Eq '^host +urgent +severe, not exposed +exploited, no fix +scanned$' stdout
+    grep -Eq '^skitarii +1 +2 +0 +2026-11-08 10:27 \[6 images not scanned\]$' stdout
+    severe_scan 0
+    TABULARIUM_NOW=20261109T120100Z run urgent
+    absent 'images not scanned' stdout
+  '';
+
+  urgent_host_detail_exposure = mkUrgent "urgent-host-detail-exposure" ''
+    severe_scan 6
+    run urgent skitarii
+    [ $rc = 10 ]
+    grep -Fxq 'urgent (1):' stdout
+    grep -Fxq '  9.8  CVE-2026-1  openssl 1.0  update  severity  via openssh' stdout
+    grep -Fxq 'severe, not exposed (2):' stdout
+    grep -Fxq '  9.5  CVE-2026-4  zlib 1.0  update' stdout
+    grep -Fxq '  9.1  CVE-2026-5  libfoo 1.0  update' stdout
+    grep -Fxq 'exploited, no fix (0):' stdout
+    grep -Fxq 'exposure:' stdout
+    grep -Eq '^  openssh +exposed +deduced$' stdout
+    grep -Eq '^  nginx +not exposed +"behind a proxy"$' stdout
+    grep -Fxq 'containers: 6 images declared, not scanned' stdout
+    # In this order.
+    a=$(grep -n '^urgent (' stdout | cut -d: -f1)
+    b=$(grep -n '^severe, not exposed' stdout | cut -d: -f1)
+    c=$(grep -n '^exploited, no fix' stdout | cut -d: -f1)
+    d=$(grep -n '^exposure:' stdout | cut -d: -f1)
+    e=$(grep -n '^containers:' stdout | cut -d: -f1)
+    [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && [ "$c" -lt "$d" ] && [ "$d" -lt "$e" ]
+  '';
+
+  urgent_no_images_line = mkUrgent "urgent-no-images-line" ''
+    severe_scan 0
+    run urgent skitarii
+    absent '^containers:' stdout
+    grep -Fxq 'exposure:' stdout
+  '';
+
+  urgent_severe_only_exit = mkUrgent "urgent-severe-only-exit" ''
+    rec skitarii 20261107T213427Z ${C} ${S}
+    export states_extra="$(exposed_states 6)"
+    cvex skitarii 20261108T102706Z "$main" ${S} "$update0" \
+      "$(withfixed '[${fixed "CVE-2026-4" "zlib" "9.5"}]')"
+    unset states_extra
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    [ $rc = 0 ]
+    grep -Eq '^skitarii +0 +1 +0 +' stdout
+    grep -Fxq 'urgent: none' stdout
+  '';
+
+  urgent_incomplete_exposure = mkUrgent "urgent-incomplete-exposure" ''
+    severe_scan 0
+    f=$(echo $st/cve/skitarii/*.json)
+    jq -c '.predicate.states.main.exposure.entries[0].closure = null' $f >$f.new
+    mv $f.new $f
+    run urgent skitarii
+    [ $rc = 10 ]
+    # main's exposure is incomplete: every severe fix of the update stays urgent.
+    grep -Fxq 'urgent (3):' stdout
+    grep -Fxq 'severe, not exposed: ? (exposure incomplete)' stdout
+    absent '^severe, not exposed (' stdout
+    grep -Fxq 'exposure:' stdout
+    TABULARIUM_NOW=20261109T120100Z run urgent
+    [ $rc = 10 ]
+    grep -Eq '^skitarii +3 +\? +0 +' stdout
+  '';
+
+  # A deployed state exposing nothing says so, never a bare header.
+  urgent_nothing_exposed = mkUrgent "urgent-nothing-exposed" ''
+    rec skitarii 20261107T213427Z ${C} ${S}
+    export states_extra="$(jq -nc --arg t ${S} '{corrections: "abc", images: 0, entries: []} as $e
+      | {deployed: {status: "scanned", toplevel: $t, exposure: $e}, main: {status: "scanned", exposure: $e}}')"
+    cvex skitarii 20261108T102706Z "$main" ${S} "$update0" "$update0"
+    unset states_extra
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent skitarii
+    [ $rc = 0 ]
+    grep -Fxq 'exposure: nothing exposed' stdout
+    absent '^exposure:$' stdout
+  '';
+
+  # An old scan has no exposure: the figure is unknown, never 0.
+  urgent_old_scan_exposure = mkUrgent "urgent-old-scan-exposure" ''
+    skitarii "$update0" "$(withfixed '[${fixed "CVE-2026-1" "openssl" "9.8"}]')"
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    [ $rc = 10 ]
+    grep -Eq '^skitarii +1 +\? +0 +' stdout
+    TABULARIUM_NOW=20261109T120100Z run urgent skitarii
+    [ $rc = 10 ]
+    grep -Fxq 'severe, not exposed: ? (exposure unknown, rescan: tabularium cve skitarii)' stdout
+    absent '^exposure:' stdout
+    absent '^containers:' stdout
+  '';
+
+  urgent_control_characters = mkUrgent "urgent-control-characters" ''
+    severe_scan 6 "$(printf 'why\033[31m')" "$(printf 'ssh\033[0m')"
+    run urgent skitarii
+    [ $rc = 10 ]
+    grep -Fq 'via ssh?[0m' stdout
+    grep -Fq '"why?[31m"' stdout
+    n=$(grep -c "$(printf '\033')" stdout || true)
+    [ "$n" = 0 ]
+  '';
+
+  status_images_marker = mkUrgent "status-images-marker" ''
+    severe_scan 6
+    fresh 20261107T215211Z "$main" "$behind"
+    run urgent
+    [ $rc = 10 ]
+    tabularium status >status
+    grep -E '^skitarii ' status >row
+    grep -Eq ' 2026-11-08 10:27 \[6 images not scanned\]$' row
+    cvex skitarii 20261109T080000Z "$main" ${S} "$update0" "$update0"
+    tabularium status >status
+    grep -E '^skitarii ' status >row
+    absent 'images not scanned' row
+  '';
+
+  status_host_severe = mkUrgent "status-host-severe" ''
+    severe_scan 6
+    run urgent
+    [ $rc = 10 ]
+    tabularium status skitarii >detail
+    grep -Fxq '  urgent       1' detail
+    grep -Fxq '  severe, not exposed: 2' detail
+    # An old scan: unknown.
+    skitarii "$update0" "$(withfixed '[${fixed "CVE-2026-1" "openssl" "9.8"}]')"
+    TABULARIUM_NOW=20261109T120100Z run urgent
+    tabularium status skitarii >detail
+    grep -Fxq '  severe, not exposed: ?' detail
+    # Scanned again since: nothing, as for the other urgency figures.
+    cvex skitarii 20261109T080000Z "$main" ${S} "$update0" "$update0"
+    tabularium status skitarii >detail
+    grep -Fxq '  urgent       outdated (tabularium urgent)' detail
+    absent 'severe, not exposed' detail
   '';
 }

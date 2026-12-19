@@ -111,6 +111,35 @@
   kev1 = kevOf ["CVE-2026-1" "CVE-2026-2"];
   noKev = kevOf ["CVE-2026-99"];
   # One urgent entry on the host: a 9.8 fixed by the update.
+  withExposure = e: s: s // {exposure = e;};
+  expo = entries: {
+    corrections = "abc";
+    inherit entries;
+    images = 0;
+  };
+  # An exposure entry; `closure` is a list of package names, or null.
+  ent = name: package: exposed: closure: {
+    inherit name package exposed;
+    version = "1";
+    origin = "deduced";
+    reason = null;
+    closure =
+      if closure == null
+      then null
+      else
+        map (n: {
+          name = n;
+          version = "1";
+        })
+        closure;
+  };
+  # A host whose `deployed` and `main` states carry the exposure `e` (the same for both), fixes `fix` by the update.
+  exposedHost = e: fix:
+    host {
+      deployed = withExposure e (state []);
+      main = withExposure e (state []);
+      updateCmp = cmp {solid = [fix];} {};
+    };
   urgentHost = host {updateCmp = cmp {solid = [(entry "CVE-2026-10" "openssl" "9.8")];} {};};
 in {
   urgency_severity_nine =
@@ -119,7 +148,7 @@ in {
     noKev
     ''
       .hosts.h.urgent == [{id: "CVE-2026-10", package: "openssl", version: "1", severity: "9.0",
-                           tier: "solid", action: "update", reasons: ["severity"]}]
+                           tier: "solid", action: "update", reasons: ["severity"], via: []}]
       and .rule.severity == 9
     '';
 
@@ -135,7 +164,7 @@ in {
     kev1
     ''
       .hosts.h.urgent == [{id: "CVE-2026-1", package: "curl", version: "1", severity: "5.0",
-                           tier: "triage", action: "deploy", reasons: ["KEV"]}]
+                           tier: "triage", action: "deploy", reasons: ["KEV"], via: []}]
     '';
 
   urgency_both_reasons =
@@ -205,7 +234,7 @@ in {
     (kevOf ["CVE-K1"])
     ''
       .hosts.h.urgent == [{id: "CVE-K1", package: "linux", version: "1", severity: "5.0",
-                           tier: "kernel", action: "update", reasons: ["KEV"]}]
+                           tier: "kernel", action: "update", reasons: ["KEV"], via: []}]
       and .hosts.h.exploitedNoFix == []
     '';
 
@@ -234,7 +263,7 @@ in {
     (kevOf ["CVE-K1"])
     ''
       .hosts.h.urgent == [{id: "CVE-K1", package: "linux", version: "1", severity: "5.0",
-                           tier: "kernel", action: "deploy", reasons: ["KEV"]}]
+                           tier: "kernel", action: "deploy", reasons: ["KEV"], via: []}]
     '';
 
   # A kernel step needs both its states scanned: with `main` skipped nothing is urgent, the comparisons are unknown.
@@ -514,4 +543,320 @@ in {
     }
     kev1
     ''exit_class("") == 10'';
+
+  rule_exposed_direct =
+    rule "rule-exposed-direct"
+    {h = exposedHost (expo [(ent "openssh" "openssh" true [])]) (entry "CVE-2026-10" "openssh" "9.8");}
+    noKev
+    ''
+      (.hosts.h.urgent | length) == 1 and .hosts.h.urgent[0].reasons == ["severity"]
+      and .hosts.h.urgent[0].via == ["openssh"] and .hosts.h.exposure == "known"
+      and .hosts.h.severeNotExposed == []
+    '';
+
+  rule_exposed_via =
+    rule "rule-exposed-via"
+    {
+      h = exposedHost (expo [
+        (ent "openssh" "openssh" true ["openssl"])
+        (ent "nginx" "nginx" true ["openssl"])
+      ]) (entry "CVE-2026-10" "openssl" "9.8");
+    }
+    noKev
+    ''.hosts.h.urgent[0].via == ["nginx", "openssh"]'';
+
+  rule_not_exposed =
+    rule "rule-not-exposed"
+    {h = exposedHost (expo [(ent "openssh" "openssh" true [])]) (entry "CVE-2026-10" "curl" "9.1");}
+    noKev
+    ''
+      .hosts.h.urgent == []
+      and .hosts.h.severeNotExposed == [{id: "CVE-2026-10", package: "curl", version: "1",
+                                         severity: "9.1", tier: "solid", action: "update"}]
+      and exit_class("") == 0
+    '';
+
+  rule_kev_not_exposed =
+    rule "rule-kev-not-exposed"
+    {h = exposedHost (expo [(ent "openssh" "openssh" true [])]) (entry "CVE-2026-1" "curl" "9.1");}
+    kev1
+    ''
+      (.hosts.h.urgent | length) == 1 and .hosts.h.urgent[0].reasons == ["KEV"]
+      and .hosts.h.urgent[0].via == [] and .hosts.h.severeNotExposed == []
+    '';
+
+  rule_kev_exposed =
+    rule "rule-kev-exposed"
+    {h = exposedHost (expo [(ent "curl" "curl" true [])]) (entry "CVE-2026-1" "curl" "9.8");}
+    kev1
+    ''.hosts.h.urgent[0].reasons == ["severity", "KEV"] and .hosts.h.urgent[0].via == ["curl"]'';
+
+  rule_declared_not_exposed =
+    rule "rule-declared-not-exposed"
+    {h = exposedHost (expo [(ent "postgresql" "postgresql" false null)]) (entry "CVE-2026-10" "postgresql" "9.8");}
+    noKev
+    ''.hosts.h.urgent == [] and (.hosts.h.severeNotExposed | map(.package)) == ["postgresql"]'';
+
+  # The owner's word wins over the closure: a package declared not exposed is not exposed as a dependency.
+  rule_declared_not_exposed_dependency =
+    rule "rule-declared-not-exposed-dependency"
+    {
+      h = exposedHost (expo [
+        (ent "curl" "curl" false null)
+        (ent "tailscale" "tailscale" true ["curl" "openssl"])
+      ]) (entry "CVE-2026-10" "curl" "9.8");
+      i = exposedHost (expo [
+        (ent "curl" "curl" false null)
+        (ent "tailscale" "tailscale" true ["curl" "openssl"])
+      ]) (entry "CVE-2026-10" "openssl" "9.8");
+    }
+    noKev
+    ''
+      .hosts.h.urgent == [] and (.hosts.h.severeNotExposed | map(.package)) == ["curl"]
+      and .hosts.h.exposure == "known"
+      and .hosts.i.urgent[0].via == ["tailscale"]
+    '';
+
+  # It stays exposed as the own package of another exposed entry.
+  rule_declared_not_exposed_own_package =
+    rule "rule-declared-not-exposed-own-package"
+    {
+      h = exposedHost (expo [
+        (ent "pg-internal" "postgresql" false null)
+        (ent "pg-public" "postgresql" true [])
+      ]) (entry "CVE-2026-10" "postgresql" "9.8");
+    }
+    noKev
+    ''.hosts.h.urgent[0].via == ["pg-public"] and .hosts.h.severeNotExposed == []'';
+
+  # A deploy fix is judged on `deployed`, an update fix on `main`.
+  rule_state_of_the_action =
+    rule "rule-state-of-the-action"
+    {
+      a = host {
+        deployed = withExposure (expo [(ent "openssh" "openssh" true [])]) (state []);
+        main = withExposure (expo []) (state []);
+        deployCmp = cmp {solid = [(entry "CVE-2026-10" "openssh" "9.8")];} {};
+      };
+      b = host {
+        deployed = withExposure (expo [(ent "openssh" "openssh" true [])]) (state []);
+        main = withExposure (expo []) (state []);
+        updateCmp = cmp {solid = [(entry "CVE-2026-10" "openssh" "9.8")];} {};
+      };
+    }
+    noKev
+    ''
+      (.hosts.a.urgent | map(.action)) == ["deploy"] and .hosts.a.severeNotExposed == []
+      and .hosts.b.urgent == [] and (.hosts.b.severeNotExposed | map(.action)) == ["update"]
+    '';
+
+  rule_closure_null =
+    rule "rule-closure-null"
+    {h = exposedHost (expo [(ent "pg" "postgresql" true null)]) (entry "CVE-2026-10" "postgresql" "9.8");}
+    noKev
+    ''.hosts.h.urgent[0].via == ["pg"] and .hosts.h.exposure == "unknown"'';
+
+  # An exposed entry without closure: its dependencies are unknown, a severe fix is urgent, never "not exposed".
+  rule_closure_null_dependency =
+    rule "rule-closure-null-dependency"
+    {h = exposedHost (expo [(ent "nginx" "nginx" true null)]) (entry "CVE-2026-10" "openssl" "9.8");}
+    noKev
+    ''
+      (.hosts.h.urgent | length) == 1 and .hosts.h.urgent[0].reasons == ["severity"]
+      and .hosts.h.urgent[0].via == [] and .hosts.h.severeNotExposed == []
+      and .hosts.h.exposure == "unknown" and exit_class("") == 10
+    '';
+
+  rule_both_actions =
+    rule "rule-both-actions"
+    {
+      h = host {
+        deployed = withExposure (expo []) (state []);
+        main = withExposure (expo [(ent "openssh" "openssh" true [])]) (state []);
+        deployCmp = cmp {solid = [(entry "CVE-2026-10" "openssh" "9.8")];} {};
+        updateCmp = cmp {solid = [(entry "CVE-2026-10" "openssh" "9.8")];} {};
+      };
+    }
+    noKev
+    ''
+      (.hosts.h.urgent | length) == 1 and .hosts.h.urgent[0].action == "update"
+      and .hosts.h.severeNotExposed == []
+    '';
+
+  rule_old_export =
+    rule "rule-old-export"
+    {h = urgentHost;}
+    noKev
+    ''
+      .hosts.h.urgent[0].reasons == ["severity"] and .hosts.h.urgent[0].via == []
+      and .hosts.h.exposure == "unknown" and .hosts.h.severeNotExposed == []
+      and .hosts.h.exposureEntries == null
+      and (.hosts.h | severe_cell) == "?" and exit_class("") == 10
+    '';
+
+  rule_one_state_unknown =
+    rule "rule-one-state-unknown"
+    {
+      h = host {
+        deployed = withExposure null (state []);
+        main = withExposure (expo []) (state []);
+        deployCmp = cmp {solid = [(entry "CVE-2026-10" "curl" "9.8")];} {};
+        updateCmp = cmp {solid = [(entry "CVE-2026-11" "curl" "9.8")];} {};
+      };
+    }
+    noKev
+    ''
+      (.hosts.h.urgent | map(.id)) == ["CVE-2026-10"]
+      and (.hosts.h.severeNotExposed | map(.id)) == ["CVE-2026-11"]
+      and .hosts.h.exposure == "unknown"
+    '';
+
+  rule_kernel =
+    rule "rule-kernel"
+    {
+      a = host {
+        deployed = withExposure (expo []) (state [(entry "CVE-K1" "linux" "9.8")]);
+        main = withExposure (expo []) (state [(entry "CVE-K1" "linux" "9.8")]);
+        update = state [];
+      };
+    }
+    noKev
+    ''.hosts.a.urgent == [] and .hosts.a.severeNotExposed == []'';
+
+  rule_kernel_kev =
+    rule "rule-kernel-kev"
+    {
+      a = host {
+        deployed = withExposure (expo []) (state [(entry "CVE-K1" "linux" "9.8")]);
+        main = withExposure (expo []) (state [(entry "CVE-K1" "linux" "9.8")]);
+        update = state [];
+      };
+    }
+    (kevOf ["CVE-K1"])
+    ''(.hosts.a.urgent | map(.reasons)) == [["KEV"]] and .hosts.a.urgent[0].via == []'';
+
+  rule_below_threshold =
+    rule "rule-below-threshold"
+    {h = exposedHost (expo [(ent "curl" "curl" true [])]) (entry "CVE-2026-10" "curl" "8.9");}
+    noKev
+    ''.hosts.h.urgent == [] and .hosts.h.severeNotExposed == []'';
+
+  rule_images =
+    rule "rule-images"
+    {
+      a = host {deployed = withExposure ((expo []) // {images = 6;}) (state []);};
+      b = host {deployed = withExposure (expo []) (state []);};
+      c = host {};
+    }
+    noKev
+    ''
+      .hosts.a.images == 6 and (.hosts.a | images_marker) == " [6 images not scanned]"
+      and .hosts.b.images == 0 and (.hosts.b | images_marker) == ""
+      and .hosts.c.images == null and (.hosts.c | images_marker) == ""
+    '';
+
+  # Malformed entries make the exposure incomplete: a severe fix on a package no entry names stays urgent.
+  rule_malformed_exposure =
+    rule "rule-malformed-exposure"
+    {
+      a = host {
+        deployed = withExposure "oops" (state []);
+        main = withExposure "oops" (state []);
+        updateCmp = cmp {solid = [(entry "CVE-2026-10" "curl" "9.8")];} {};
+      };
+      b = exposedHost {
+        entries = [
+          3
+          (ent "curl" "curl" true [])
+        ];
+      } (entry "CVE-2026-10" "zlib" "9.8");
+      c = exposedHost {
+        entries = [
+          {
+            name = "x";
+            exposed = true;
+          }
+          (ent "curl" "curl" true [])
+        ];
+      } (entry "CVE-2026-10" "zlib" "9.8");
+      d = exposedHost {
+        entries = [
+          {
+            name = "x";
+            exposed = "yes";
+            package = "x";
+            closure = [];
+          }
+          (ent "curl" "curl" true [])
+        ];
+      } (entry "CVE-2026-10" "zlib" "9.8");
+      e = exposedHost {
+        entries = [
+          ((ent "curl" "curl" true []) // {closure = [4 {version = "1";} {name = "zlib";}];})
+        ];
+      } (entry "CVE-2026-10" "curl" "9.8");
+    }
+    noKev
+    ''
+      .hosts.a.exposure == "unknown" and (.hosts.a.urgent | length) == 1
+      and .hosts.a.exposureEntries == null
+      and all(.hosts.b, .hosts.c, .hosts.d;
+              .exposure == "unknown" and (.urgent | map([.id, .package])) == [["CVE-2026-10", "zlib"]]
+              and .severeNotExposed == [])
+      and .hosts.e.exposure == "known" and .hosts.e.urgent[0].via == ["curl"]
+      and (.hosts.e.exposureEntries | length) == 1
+    '';
+
+  # A root whose store name is not the package name: a CVE on that name is on the service.
+  rule_exposed_root_name =
+    rule "rule-exposed-root-name"
+    {h = exposedHost (expo [(ent "searxng" "searxng" true ["openssl" "python3.14-searxng"])]) (entry "CVE-2026-10" "python3.14-searxng" "9.8");}
+    noKev
+    ''
+      (.hosts.h.urgent | length) == 1 and .hosts.h.urgent[0].reasons == ["severity"]
+      and .hosts.h.urgent[0].via == ["searxng"] and .hosts.h.severeNotExposed == []
+    '';
+
+  # images is printed only when it is a number.
+  rule_images_not_a_number =
+    rule "rule-images-not-a-number"
+    {h = host {deployed = withExposure ((expo []) // {images = builtins.fromJSON ''"\u001b[31mX"'';}) (state []);};}
+    noKev
+    ''.hosts.h.images == null and (.hosts.h | images_marker) == "" and ({images: "\u001b[31mX"} | images_marker) == ""'';
+
+  # urgent-report.jq on a predicate whose images is a string: no containers line, no escape.
+  report_images_not_a_number =
+    pkgs.runCommand "tabularium-report-images-not-a-number" {
+      nativeBuildInputs = [pkgs.jq];
+      doc = builtins.toJSON {
+        rule.kev = null;
+        hosts.h = {
+          scan = "2026-12-06T09:00:00Z";
+          scanAgeDays = 1;
+          coverage = "covered";
+          unknown = [];
+          degraded = [];
+          urgent = [];
+          severeNotExposed = [];
+          exposure = "known";
+          exposureEntries = [];
+          images = builtins.fromJSON ''"\u001b[31mX"'';
+          exploitedNoFix = [];
+        };
+      };
+    } ''
+      printf '%s\n' "$doc" >doc.json
+      jq -r -L ${../src/jq} --arg host h -f ${../src/jq/urgent-report.jq} doc.json >report
+      cat report
+      if grep -q '^containers' report; then exit 1; fi
+      if grep -q "$(printf '\033')" report; then exit 1; fi
+      grep -Fxq 'exposure: nothing exposed' report
+      touch $out
+    '';
+
+  rule_rule_exposure =
+    rule "rule-rule-exposure"
+    {h = host {};}
+    noKev
+    ''.rule.exposure == true'';
 }

@@ -51,6 +51,11 @@ def cve_line: "  \(.severity | clean)  \(.id | clean)  \(.package | clean) \(.ve
       elif .stale or $u == null then "?"
       elif $u.scan != .cve.generatedAt then "outdated (tabularium urgent)"
       else $u | urgent_cell end;
+  # The host's urgency entry when it is current (covered, scanned as the newest cve export), else null.
+  def current_urgency:
+    $in.urgency.predicate.hosts[.name] as $u
+    | if .record == null or .stale or $u == null or $u.scan != .cve.generatedAt or $u.coverage != "covered"
+      then null else $u end;
   def row:
     . as $h
     | [ .name,
@@ -70,7 +75,7 @@ def cve_line: "  \(.severity | clean)  \(.id | clean)  \(.package | clean) \(.ve
 
 if $host == "" then
   ([["host", "deployed", "nixpkgs", "behind main", "urgent", "CVE fixed by deploy", "by update", "scanned"]]
-    + [$in.hosts | keys[] | facts(.) | row] | table),
+    + [$in.hosts | keys[] | facts(.) | . as $x | row | .[7] += ($x | current_urgency // {} | images_marker)] | table),
   "",
   (if $f == null then "nixpkgs (main → upstream): ? (no freshness export)"
    else ($f.inputs // {}) | to_entries[]
@@ -98,6 +103,7 @@ else
     "  behind main  \($behind | clean)",
     "  scanned      \($scanned | clean)",
     "  urgent       \($urgent | clean)",
+    ($x | current_urgency | select(. != null) | "  severe, not exposed: \(severe_cell)"),
     "",
     (if $x.cve == null then "no CVE scan (tabularium cve \($host | clean))"
      elif $x.stale then "CVE scan predates the last deploy (tabularium cve \($host | clean))"

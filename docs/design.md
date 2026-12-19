@@ -183,8 +183,11 @@ Each lot is usable on its own.
    design).
 7. **Urgent updates.** Piece 1, the signal (`tabularium urgent`, `urgent` column of
    `status` and the site). **Done** (2026-12-07), see
-   [spec](superpowers/specs/2026-12-07-urgent-design.md). Next: the exceptions
-   (OpenVEX, "seen, later"), then the `update` state with every input.
+   [spec](superpowers/specs/2026-12-07-urgent-design.md). Exposure (a severe CVE is urgent only on an exposed
+   package) **done** (2026-12-19), see
+   [spec](superpowers/specs/2026-12-15-exposure-design.md) and [exposure.md](exposure.md).
+   Next: scan the declared container images, then the exceptions (OpenVEX,
+   "seen, later"), then the `update` state with every input.
 
 ## Open questions (owner)
 

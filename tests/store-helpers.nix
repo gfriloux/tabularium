@@ -14,7 +14,7 @@
   deploy6 = ''{"status":"ok","missingSources":[],"fixed":{"solid":[],"triage":[${triage5}],"patch":[${fixed "CVE-2025-46394" "busybox" "3.2"}]},"new":{"solid":[],"triage":[]},"remaining":{"solid":[],"triage":[]},"uncertain":[],"kernel":{"from":193,"to":193},"bumps":[{"name":"linux","from":"6.18.57","to":"6.18.60"}]}'';
   update0 = ''{"status":"ok","missingSources":[],"fixed":{"solid":[],"triage":[],"patch":[]},"new":{"solid":[],"triage":[]},"remaining":{"solid":[],"triage":[]},"uncertain":[],"kernel":{"from":193,"to":193},"bumps":[]}'';
 in {
-  inherit S C deploy6 update0;
+  inherit S C deploy6 update0 fixed;
   # Shell functions and variables, to put at the head of a test script.
   shell = ''
     st=$TABULARIUM_STORE/nixos
