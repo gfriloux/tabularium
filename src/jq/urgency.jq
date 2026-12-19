@@ -17,13 +17,16 @@ def in_kev($set): .id | type == "string" and startswith("CVE-") and $set[.] == t
 # Severity high first, unknown last, then id and package.
 def by_severity: sort_by([-((.severity | sev) // -1), .id, .package]);
 # What an exposure object exposes: {<package>: [entry names]} (own package, then closure), null when unusable.
+# A package that an entry declares not exposed is not exposed as a dependency: the owner's word, with
+# its reason, wins over the closure. It stays exposed as the own package of another exposed entry.
 def exposed_map:
   if type == "object" and (.entries | type) == "array" then
-    reduce (.entries[] | select(type == "object" and .exposed == true
-                                and (.name | type) == "string" and (.package | type) == "string")) as $e
-      ({}; reduce (([$e.package] + [(if ($e.closure | type) == "array" then $e.closure else [] end)[]
-                                    | select(type == "object") | .name | strings])[]) as $p
-             (.; .[$p] = ((.[$p] // []) + [$e.name] | unique)))
+    ([.entries[] | select(type == "object" and .exposed == false) | .package | strings]) as $hidden
+    | reduce (.entries[] | select(type == "object" and .exposed == true
+                                  and (.name | type) == "string" and (.package | type) == "string")) as $e
+        ({}; reduce (([$e.package] + ([(if ($e.closure | type) == "array" then $e.closure else [] end)[]
+                                       | select(type == "object") | .name | strings] - $hidden))[]) as $p
+               (.; .[$p] = ((.[$p] // []) + [$e.name] | unique)))
   else null end;
 # Is an exposure object incomplete: an entry that is not an object with a string name and a boolean
 # exposed, or an exposed entry without a string package or whose closure is not an array (its

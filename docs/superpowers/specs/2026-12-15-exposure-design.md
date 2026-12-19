@@ -129,8 +129,11 @@ For one evaluated NixOS system:
 - A package is **exposed directly** when it is the package of an exposed
   entry, **exposed via `<n>`** when it is in the runtime closure of that
   package. One package can be exposed via several entries; all are named.
-- A package that an entry declares not exposed is still exposed when another
-  exposed entry has it in its closure.
+- A package that an entry declares not exposed is not exposed as a
+  dependency either (owner, 2026-12-19, after a real scan: `curl` came out
+  exposed via `tailscale`, through `iproute2` → `elfutils`). The correction
+  wins over the closure; the package stays exposed as the own package of
+  another exposed entry.
 - The module reuses what `src/important.nix` does to read enabled services
   safely (`tryEval`, renamed options).
 

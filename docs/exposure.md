@@ -18,8 +18,18 @@ never dropped.
 | The kernel | unchanged: urgent through KEV only |
 | `virtualisation.oci-containers` images | counted (`[N images not scanned]`), not scanned |
 
-A package that is not exposed by its own entry stays exposed when another
-exposed entry has it in its closure.
+A package declared not exposed is not exposed as a dependency either: the
+correction wins over the closure. It stays exposed as the own package of
+another exposed entry.
+
+```nix
+# tailscale → iproute2 → elfutils → curl: in the closure, never fed from the network.
+tabularium.exposure.curl = {
+  package = pkgs.curl;
+  exposed = false;
+  reason = "in the closure of tailscale through elfutils, not on its network path";
+};
+```
 
 ## Import the module
 

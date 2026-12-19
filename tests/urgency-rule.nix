@@ -597,16 +597,37 @@ in {
     noKev
     ''.hosts.h.urgent == [] and (.hosts.h.severeNotExposed | map(.package)) == ["postgresql"]'';
 
-  rule_not_exposed_but_dependency =
-    rule "rule-not-exposed-but-dependency"
+  # The owner's word wins over the closure: a package declared not exposed is not exposed as a dependency.
+  rule_declared_not_exposed_dependency =
+    rule "rule-declared-not-exposed-dependency"
     {
       h = exposedHost (expo [
-        (ent "postgresql" "postgresql" false null)
-        (ent "app" "app" true ["postgresql"])
+        (ent "curl" "curl" false null)
+        (ent "tailscale" "tailscale" true ["curl" "openssl"])
+      ]) (entry "CVE-2026-10" "curl" "9.8");
+      i = exposedHost (expo [
+        (ent "curl" "curl" false null)
+        (ent "tailscale" "tailscale" true ["curl" "openssl"])
+      ]) (entry "CVE-2026-10" "openssl" "9.8");
+    }
+    noKev
+    ''
+      .hosts.h.urgent == [] and (.hosts.h.severeNotExposed | map(.package)) == ["curl"]
+      and .hosts.h.exposure == "known"
+      and .hosts.i.urgent[0].via == ["tailscale"]
+    '';
+
+  # It stays exposed as the own package of another exposed entry.
+  rule_declared_not_exposed_own_package =
+    rule "rule-declared-not-exposed-own-package"
+    {
+      h = exposedHost (expo [
+        (ent "pg-internal" "postgresql" false null)
+        (ent "pg-public" "postgresql" true [])
       ]) (entry "CVE-2026-10" "postgresql" "9.8");
     }
     noKev
-    ''.hosts.h.urgent[0].via == ["app"] and .hosts.h.severeNotExposed == []'';
+    ''.hosts.h.urgent[0].via == ["pg-public"] and .hosts.h.severeNotExposed == []'';
 
   # A deploy fix is judged on `deployed`, an update fix on `main`.
   rule_state_of_the_action =
