@@ -546,7 +546,7 @@ in {
 
   rule_exposed_direct =
     rule "rule-exposed-direct"
-    {h = exposedHost (expo [(ent "openssh" "openssh" true null)]) (entry "CVE-2026-10" "openssh" "9.8");}
+    {h = exposedHost (expo [(ent "openssh" "openssh" true [])]) (entry "CVE-2026-10" "openssh" "9.8");}
     noKev
     ''
       (.hosts.h.urgent | length) == 1 and .hosts.h.urgent[0].reasons == ["severity"]
@@ -567,7 +567,7 @@ in {
 
   rule_not_exposed =
     rule "rule-not-exposed"
-    {h = exposedHost (expo [(ent "openssh" "openssh" true null)]) (entry "CVE-2026-10" "curl" "9.1");}
+    {h = exposedHost (expo [(ent "openssh" "openssh" true [])]) (entry "CVE-2026-10" "curl" "9.1");}
     noKev
     ''
       .hosts.h.urgent == []
@@ -578,7 +578,7 @@ in {
 
   rule_kev_not_exposed =
     rule "rule-kev-not-exposed"
-    {h = exposedHost (expo [(ent "openssh" "openssh" true null)]) (entry "CVE-2026-1" "curl" "9.1");}
+    {h = exposedHost (expo [(ent "openssh" "openssh" true [])]) (entry "CVE-2026-1" "curl" "9.1");}
     kev1
     ''
       (.hosts.h.urgent | length) == 1 and .hosts.h.urgent[0].reasons == ["KEV"]
@@ -587,7 +587,7 @@ in {
 
   rule_kev_exposed =
     rule "rule-kev-exposed"
-    {h = exposedHost (expo [(ent "curl" "curl" true null)]) (entry "CVE-2026-1" "curl" "9.8");}
+    {h = exposedHost (expo [(ent "curl" "curl" true [])]) (entry "CVE-2026-1" "curl" "9.8");}
     kev1
     ''.hosts.h.urgent[0].reasons == ["severity", "KEV"] and .hosts.h.urgent[0].via == ["curl"]'';
 
@@ -613,12 +613,12 @@ in {
     rule "rule-state-of-the-action"
     {
       a = host {
-        deployed = withExposure (expo [(ent "openssh" "openssh" true null)]) (state []);
+        deployed = withExposure (expo [(ent "openssh" "openssh" true [])]) (state []);
         main = withExposure (expo []) (state []);
         deployCmp = cmp {solid = [(entry "CVE-2026-10" "openssh" "9.8")];} {};
       };
       b = host {
-        deployed = withExposure (expo [(ent "openssh" "openssh" true null)]) (state []);
+        deployed = withExposure (expo [(ent "openssh" "openssh" true [])]) (state []);
         main = withExposure (expo []) (state []);
         updateCmp = cmp {solid = [(entry "CVE-2026-10" "openssh" "9.8")];} {};
       };
@@ -633,7 +633,34 @@ in {
     rule "rule-closure-null"
     {h = exposedHost (expo [(ent "pg" "postgresql" true null)]) (entry "CVE-2026-10" "postgresql" "9.8");}
     noKev
-    ''.hosts.h.urgent[0].via == ["pg"]'';
+    ''.hosts.h.urgent[0].via == ["pg"] and .hosts.h.exposure == "unknown"'';
+
+  # An exposed entry without closure: its dependencies are unknown, a severe fix is urgent, never "not exposed".
+  rule_closure_null_dependency =
+    rule "rule-closure-null-dependency"
+    {h = exposedHost (expo [(ent "nginx" "nginx" true null)]) (entry "CVE-2026-10" "openssl" "9.8");}
+    noKev
+    ''
+      (.hosts.h.urgent | length) == 1 and .hosts.h.urgent[0].reasons == ["severity"]
+      and .hosts.h.urgent[0].via == [] and .hosts.h.severeNotExposed == []
+      and .hosts.h.exposure == "unknown" and exit_class("") == 10
+    '';
+
+  rule_both_actions =
+    rule "rule-both-actions"
+    {
+      h = host {
+        deployed = withExposure (expo []) (state []);
+        main = withExposure (expo [(ent "openssh" "openssh" true [])]) (state []);
+        deployCmp = cmp {solid = [(entry "CVE-2026-10" "openssh" "9.8")];} {};
+        updateCmp = cmp {solid = [(entry "CVE-2026-10" "openssh" "9.8")];} {};
+      };
+    }
+    noKev
+    ''
+      (.hosts.h.urgent | length) == 1 and .hosts.h.urgent[0].action == "update"
+      and .hosts.h.severeNotExposed == []
+    '';
 
   rule_old_export =
     rule "rule-old-export"
@@ -689,7 +716,7 @@ in {
 
   rule_below_threshold =
     rule "rule-below-threshold"
-    {h = exposedHost (expo [(ent "curl" "curl" true null)]) (entry "CVE-2026-10" "curl" "8.9");}
+    {h = exposedHost (expo [(ent "curl" "curl" true [])]) (entry "CVE-2026-10" "curl" "8.9");}
     noKev
     ''.hosts.h.urgent == [] and .hosts.h.severeNotExposed == []'';
 
@@ -722,7 +749,7 @@ in {
             name = "x";
             exposed = true;
           }
-          (ent "curl" "curl" true null)
+          ((ent "curl" "curl" true []) // {closure = [4 {version = "1";} {name = "zlib";}];})
         ];
       } (entry "CVE-2026-10" "curl" "9.8");
     }

@@ -25,6 +25,11 @@ def exposed_map:
                                     | select(type == "object") | .name | strings])[]) as $p
              (.; .[$p] = ((.[$p] // []) + [$e.name] | unique)))
   else null end;
+# Is an exposure object incomplete: an exposed entry whose closure is not an array (its dependencies are unknown)?
+def exposure_incomplete:
+  type == "object" and (.entries | type) == "array"
+  and any(.entries[]; type == "object" and .exposed == true and (.name | type) == "string"
+                       and (.package | type) == "string" and (.closure | type) != "array");
 # The usable entries of an exposure object, reduced to what the site shows; null when unusable.
 def exposure_entries:
   if type == "object" and (.entries | type) == "array" then
@@ -82,21 +87,24 @@ def host_urgency($x; $set; $now):
   + if $cov != "covered" then {} else
       ($c.states.deployed.exposure | exposed_map) as $dm
       | ($c.states.main.exposure | exposed_map) as $mm
+      | ($c.states.deployed.exposure | exposure_incomplete) as $di
+      | ($c.states.main.exposure | exposure_incomplete) as $mi
       | {deploy: $dm, update: $mm} as $maps
+      | {deploy: ($dm != null and ($di | not)), update: ($mm != null and ($mi | not))} as $complete
       | ([fixed_entries($c)[], kernel_entries($c)[]]
-        | map(. + {reasons: reasons($set; $maps[.action])} | select(.reasons | length > 0)
+        | map(. + {reasons: reasons($set; if $complete[.action] then $maps[.action] else null end)} | select(.reasons | length > 0)
               | . + {via: (if (.reasons | index("severity")) != null and $maps[.action] != null
-                           then $maps[.action][.package] else [] end)})
+                           then ($maps[.action][.package] // []) else [] end)})
         | unique_by(key) | by_severity) as $urgent
       | ($urgent | map({(key): true}) | add // {}) as $seen
       | {urgent: $urgent,
          severeNotExposed: [fixed_entries($c)[]
-                            | select($maps[.action] != null and ((.severity | sev) >= threshold)
+                            | select($complete[.action] and ((.severity | sev) >= threshold)
                                      and $maps[.action][.package] == null
                                      and (in_kev($set) | not) and ($seen[key] | not))
                             | {id, package, version, severity, tier, action}]
                            | unique_by(key) | by_severity,
-         exposure: (if $dm != null and $mm != null then "known" else "unknown" end),
+         exposure: (if $complete.deploy and $complete.update then "known" else "unknown" end),
          exposureEntries: ($c.states.deployed.exposure | exposure_entries),
          images: ($c.states.deployed.exposure | if type == "object" and (.images | type) == "number" then .images else null end),
          exploitedNoFix: [($c.states.deployed.cves | entries)[]
