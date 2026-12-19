@@ -414,6 +414,63 @@ sbom() {
   sbom_summary "$file"
 }
 
+# What one state exposes: <toplevel> is its store path, <config> the installable
+# of its NixOS system, then extra nix arguments. Prints the exposure JSON, or null
+# when the evaluation fails; warnings go to file descriptor 3, one per line.
+# Corrections come from $TABULARIUM_CORRECTIONS_FILE (read on main, by cve).
+cve_exposure() {
+  local toplevel=$1 config=$2 dir i line roots
+  shift 2
+  dir=$(mktemp -d)
+  if ! nix eval --json --impure "$config" "$@" \
+    --apply "s: let e = import $TABULARIUM_NIX/exposure.nix s; in {inherit (e) deduced images;}" >"$dir/eval.json"; then
+    rm -rf "$dir"
+    echo null
+    return
+  fi
+  jq -c -L "$TABULARIUM_JQ" --slurpfile c "$TABULARIUM_CORRECTIONS_FILE" \
+    'include "exposure"; exposure_entries(.deduced; $c[0])' "$dir/eval.json" >"$dir/entries.json"
+  # A closure holds thousands of paths: it stays in files.
+  nix path-info -r "$toplevel" </dev/null >"$dir/paths" || : >"$dir/paths"
+  # Per exposed entry: "<index> <roots…>", the roots being its outputs found in the
+  # state's paths, else the state's paths named as its package.
+  jq -r -L "$TABULARIUM_JQ" --rawfile paths "$dir/paths" '
+    include "exposure";
+    ($paths | split("\n") | map(select(. != ""))) as $p
+    | ($p | map({key: ., value: true}) | from_entries) as $in
+    | [$p[] | {path: ., name: store_name.name}] as $named
+    | to_entries[] | select(.value.exposed == true)
+    | .value as $e
+    | ([$e.outputs[] | select($in[.] == true)]) as $out
+    | (if $out != [] then $out else [$named[] | select(.name == $e.package) | .path] end) as $roots
+    | ([.key] + $roots) | map(tostring) | join(" ")' "$dir/entries.json" >"$dir/roots"
+  : >"$dir/closures"
+  while read -r i line; do
+    read -ra roots <<<"$line"
+    if [ "${#roots[@]}" -eq 0 ] || ! nix path-info -r "${roots[@]}" </dev/null >"$dir/closure"; then
+      jq -nc --argjson i "$i" '{i: $i, closure: null}' >>"$dir/closures"
+      continue
+    fi
+    jq -Rnc -L "$TABULARIUM_JQ" --argjson i "$i" --slurpfile e "$dir/entries.json" '
+      include "exposure";
+      $ARGS.positional as $roots
+      | [inputs | select(. != "" and (IN($roots[]) | not)) | store_name
+         | select(.name != $e[0][$i].package)] | unique | {i: $i, closure: .}' \
+      --args "${roots[@]}" <"$dir/closure" >>"$dir/closures"
+  done <"$dir/roots"
+  jq -c --slurpfile closures "$dir/closures" --slurpfile eval "$dir/eval.json" \
+    --arg commit "${TABULARIUM_CORRECTIONS_COMMIT:-}" '
+    ($closures | map({key: (.i | tostring), value: .closure}) | from_entries) as $c
+    | {corrections: (if $commit == "" then null else $commit end),
+       entries: [to_entries[] | .value + {closure: (if .value.exposed == true then $c[.key | tostring] else [] end)}
+                 | del(.outputs)],
+       images: $eval[0].images}' "$dir/entries.json" >"$dir/exposure.json"
+  jq -r '.entries[] | select(.exposed == true and .closure == null) | "exposure: no closure for \(.name)"' \
+    "$dir/exposure.json" >&3
+  cat "$dir/exposure.json"
+  rm -rf "$dir"
+}
+
 # One state of a host, scanned: <toplevel> is a store path or an installable to
 # realise, <config> the installable of its NixOS system (or "" when unknown).
 # $TABULARIUM_OSV=true lets vulnxscan send the component list to api.osv.dev.
@@ -444,6 +501,11 @@ cve_state() {
   fi
 
   dir=$(mktemp -d)
+  echo null >"$dir/exposure.json"
+  : >"$dir/exposure-warnings"
+  if [ -n "$config" ]; then
+    cve_exposure "$path" "$config" "$@" >"$dir/exposure.json" 3>"$dir/exposure-warnings"
+  fi
   code=0
   local scan=(vulnxscan "$path" --out "$dir/vulns.csv") all='["grype", "osv", "vulnix"]'
   if [ "${TABULARIUM_OSV:-false}" != true ]; then
@@ -466,15 +528,17 @@ cve_state() {
   # mlr prints nothing at all for a CSV without rows.
   if ! state=$({ mlr --icsv --ojson cat "$dir/vulns.csv" && echo; } | jq -sc 'add // []' | jq -c \
     --arg p "$path" --argjson important "$important" --slurpfile patched "$dir/patched.json" \
-    --slurpfile warnings "$dir/warnings.json" --argjson all "$all" '
+    --slurpfile warnings "$dir/warnings.json" --argjson all "$all" \
+    --slurpfile exposure "$dir/exposure.json" --rawfile exposure_warnings "$dir/exposure-warnings" '
     [.[] | {id: .vuln_id, package: (.package | tostring), version: (.version_local | tostring),
             severity: (.severity | tostring),
             sources: [("grype", "osv", "vulnix") as $s | select(.[$s] | tostring == "1") | $s]}]
     | unique_by([.id, .package]) as $cves
     | {status: "scanned", toplevel: $p,
        sources: [$all[] | . as $s | select($warnings[0] | map(ascii_downcase | contains($s)) | any | not)],
-       warnings: ($warnings[0] | map(select(. as $w | $all | map(. as $s | $w | ascii_downcase | contains($s)) | any | not))),
-       cves: $cves, patched: $patched[0], important: $important}'); then
+       warnings: ($warnings[0] | map(select(. as $w | $all | map(. as $s | $w | ascii_downcase | contains($s)) | any | not)))
+                 + ($exposure_warnings | split("\n") | map(select(. != ""))),
+       cves: $cves, patched: $patched[0], important: $important, exposure: $exposure[0]}'); then
     state=$(jq -nc --arg p "$path" '{status: "failed", toplevel: $p, reason: "unreadable vulnxscan report"}')
   fi
   rm -rf "$dir"
@@ -482,7 +546,12 @@ cve_state() {
 }
 
 cve_summary() {
-  jq -r -L "$TABULARIUM_JQ" 'include "report"; .predicate | comparison_lines(.states; .comparisons; false)' "$1"
+  jq -r -L "$TABULARIUM_JQ" '
+    include "report";
+    include "exposure";
+    .predicate
+    | comparison_lines(.states; .comparisons; false),
+      (.states.deployed.exposure | select(type == "object" and (.entries // []) != []) | "", exposure_lines)' "$1"
   echo
   echo "export: $1"
 }
@@ -522,6 +591,17 @@ cve() {
   ts="${TABULARIUM_NOW:-$(date -u +%Y%m%dT%H%M%SZ)}"
   file="$(store)/cve/$host/$ts.json"
 
+  # Corrections of the exposure are the owner's, read from main for every state.
+  local work
+  work=$(mktemp -d)
+  TABULARIUM_CORRECTIONS_FILE=$work/corrections.json
+  TABULARIUM_CORRECTIONS_COMMIT=$main
+  if ! nix eval --json --impure "git+file://$PWD?rev=$main#$attr" \
+    --apply "s: (import $TABULARIUM_NIX/exposure.nix s).corrections" >"$TABULARIUM_CORRECTIONS_FILE" 2>/dev/null; then
+    echo null >"$TABULARIUM_CORRECTIONS_FILE"
+    TABULARIUM_CORRECTIONS_COMMIT=""
+  fi
+
   # The deployed toplevel is the recorded store path; its config is only known
   # from the commit when the tree was clean.
   local deployed deployed_config=""
@@ -560,8 +640,7 @@ cve() {
 
   # States can exceed what one command-line argument may hold: they go
   # through files (printf is a builtin, not subject to that limit).
-  local work subjects path
-  work=$(mktemp -d)
+  local subjects path
   printf '%s\n' "$deployed" >"$work/deployed.json"
   printf '%s\n' "$main_state" >"$work/main.json"
   printf '%s\n' "$update" >"$work/update.json"

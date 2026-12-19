@@ -3,11 +3,6 @@
 include "urgency";
 include "text";
 
-# Columns padded to their widest cell.
-def table: map(map(clean)) | (transpose | map(map(length) | max + 2)) as $w
-  | .[] | [range(length) as $i
-      | if $i == length - 1 then .[$i] else .[$i] + " " * ($w[$i] - (.[$i] | length)) end]
-  | join("");
 def severity_text: if (.severity | sev) == null then "-" else (.severity | clean) end;
 def entry_text: "\(severity_text)  \(.id | clean)  \(.package | clean) \(.version | clean)";
 
