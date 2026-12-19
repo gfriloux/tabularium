@@ -141,6 +141,18 @@ pub struct UrgentEntry {
     pub tier: Option<String>,
     pub action: Option<String>,
     pub reasons: Vec<String>,
+    /// The packages through which the CVE is reached (empty when not recorded).
+    pub via: Vec<String>,
+}
+
+/// One line of the exposure of a configuration.
+#[derive(Debug, Clone)]
+pub struct ExposureEntry {
+    pub name: String,
+    pub package: Option<String>,
+    pub exposed: bool,
+    pub origin: String,
+    pub reason: Option<String>,
 }
 
 /// What `tabularium urgent` concluded about one host.
@@ -154,6 +166,11 @@ pub struct HostUrgency {
     pub degraded: Vec<String>,
     pub urgent: Vec<UrgentEntry>,
     pub exploited_no_fix: Vec<UrgentEntry>,
+    pub severe_not_exposed: Vec<UrgentEntry>,
+    /// `None` when the export predates exposure (field absent).
+    pub exposure_known: Option<bool>,
+    pub exposure_entries: Option<Vec<ExposureEntry>>,
+    pub images: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
