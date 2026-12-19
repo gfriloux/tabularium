@@ -82,12 +82,20 @@ in {
     then
       uniqueSorted (map (n: let
         e = entries.${n};
+        own = e.package or null;
+        # Without its own package, the entry is services.<name> (a renamed one is never read).
+        package =
+          if own != null
+          then own
+          else if renamed "services" n
+          then null
+          else try (config.services.${n}.package or null);
       in
         {
           name = n;
           inherit (e) exposed reason;
         }
-        // facts (e.package or null)) (builtins.attrNames entries))
+        // facts package) (builtins.attrNames entries))
     else [];
   images =
     if builtins.isAttrs containers

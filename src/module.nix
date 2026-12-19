@@ -30,9 +30,11 @@ in {
     });
   };
 
+  # Reading `reason` and `exposed` makes a missing one fail the evaluation:
+  # nothing else in the system reads them.
   config.assertions =
     lib.mapAttrsToList (name: e: {
-      assertion = e.package != null || (config.services.${name}.package or null) != null;
+      assertion = builtins.seq e.reason (builtins.seq e.exposed (e.package != null || (config.services.${name}.package or null) != null));
       message = "tabularium.exposure.${name}: set `package`, services.${name} has none";
     })
     config.tabularium.exposure;

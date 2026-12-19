@@ -79,8 +79,15 @@
         ;;
       path-info)
         if [ "$2" = -r ]; then
-          # nix path-info -r <paths…>: $FAKE_NIX_CLOSURE/<basename> when it exists, else the path.
+          # nix path-info -r <paths…>: $FAKE_NIX_CLOSURE/<basename> when it exists, else the path;
+          # fails when one path has the basename $FAKE_NIX_PATH_INFO_FAIL.
           shift 2
+          for p in "$@"; do
+            if [ "$(basename "$p")" = "''${FAKE_NIX_PATH_INFO_FAIL:-}" ]; then
+              echo "fake nix: path-info failed on $p" >&2
+              exit 1
+            fi
+          done
           for p in "$@"; do
             f=''${FAKE_NIX_CLOSURE:-/nonexistent}/$(basename "$p")
             if [ -f "$f" ]; then cat "$f"; else echo "$p"; fi

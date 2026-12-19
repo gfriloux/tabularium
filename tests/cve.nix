@@ -13,6 +13,8 @@
   nginx = "/nix/store/77777777777777777777777777777777-nginx-1.29.0";
   nginxBuilt = "/nix/store/88888888888888888888888888888888-nginx-1.29.0";
   pg = "/nix/store/99999999999999999999999999999999-postgresql-17.6";
+  searx = "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-python3.14-searxng-1.0";
+  pcre = "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-pcre2-10.46";
   # A deduced entry: name, version, output.
   deduced = name: version: output: ''{"name":"${name}","package":"${name}","version":"${version}","outputs":["${output}"]}'';
   # A repository with a flake.lock on main, fixtures under $TMPDIR, then `script`.
@@ -282,7 +284,8 @@ in {
     jq -e --arg main "$(git rev-parse main)" '.predicate.states.deployed.exposure
       | .corrections == $main
         and .images == 6
-        and .entries[0].closure == [{name: "glibc", version: "2.44-57"}, {name: "openssl", version: "3.5.9"}]
+        and .entries[0].closure == [{name: "glibc", version: "2.44-57"}, {name: "openssh", version: "10.6p1"},
+                                    {name: "openssl", version: "3.5.9"}]
         and (.entries[0] | .origin == "deduced" and .exposed == true and (has("outputs") | not))
     ' $export_file
     grep -qE '^  openssh +exposed +deduced$' stdout
@@ -333,8 +336,78 @@ in {
     closure ${baseNameOf nginxBuilt} ${nginxBuilt} ${ssl}
     tabularium cve clochette >stdout
     jq -e '.predicate.states.deployed
-      | .exposure.entries[0].closure == [{name: "openssl", version: "3.5.9"}] and .warnings == []
+      | .exposure.entries[0].closure == [{name: "nginx", version: "1.29.0"}, {name: "openssl", version: "3.5.9"}]
+        and .warnings == []
     ' $export_file
+  '';
+
+  # Roots: the outputs found in the closure and the paths named as the package, both.
+  cve_exposure_roots_union = mkCve "cve-exposure-roots-union" ''
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    exposure ${D} '[${deduced "nginx" "1.29.0" nginx}]'
+    closure ${D} /nix/store/${D} ${nginx} ${nginxBuilt}
+    closure ${baseNameOf nginx} ${nginx} ${ssl}
+    closure ${baseNameOf nginxBuilt} ${nginxBuilt} ${pcre}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.deployed.exposure.entries[0].closure
+      == [{name: "nginx", version: "1.29.0"}, {name: "openssl", version: "3.5.9"}, {name: "pcre2", version: "10.46"}]
+    ' $export_file
+  '';
+
+  # A root whose store name is not the package name stays in the closure.
+  cve_exposure_root_name = mkCve "cve-exposure-root-name" ''
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    exposure ${D} '[${deduced "searxng" "1.0" searx}]'
+    closure ${D} /nix/store/${D} ${searx}
+    closure ${baseNameOf searx} ${searx} ${ssl}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.deployed.exposure.entries[0].closure
+      == [{name: "openssl", version: "3.5.9"}, {name: "python3.14-searxng", version: "1.0"}]
+    ' $export_file
+  '';
+
+  # nix path-info failing on an entry's roots: no closure, a warning.
+  cve_exposure_roots_unreadable = mkCve "cve-exposure-roots-unreadable" ''
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    exposure ${D} '[${deduced "openssh" "10.6p1" ssh}]'
+    closure ${D} /nix/store/${D} ${ssh}
+    FAKE_NIX_PATH_INFO_FAIL=${baseNameOf ssh} tabularium cve clochette >stdout
+    jq -e '.predicate.states.deployed
+      | .exposure.entries[0].closure == null
+        and (.warnings | index("exposure: no closure for openssh")) != null
+    ' $export_file
+  '';
+
+  # nix path-info failing on the toplevel: no exposed entry has a closure.
+  cve_exposure_toplevel_unreadable = mkCve "cve-exposure-toplevel-unreadable" ''
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    exposure ${D} '[${deduced "openssh" "10.6p1" ssh},${deduced "nginx" "1.29.0" nginx}]'
+    closure ${D} /nix/store/${D} ${ssh} ${nginx}
+    FAKE_NIX_PATH_INFO_FAIL=${D} tabularium cve clochette >stdout
+    jq -e '.predicate.states.deployed
+      | (.exposure.entries | length) == 2 and all(.exposure.entries[]; .closure == null)
+        and (.warnings | index("exposure: no closure for openssh")) != null
+        and (.warnings | index("exposure: no closure for nginx")) != null
+    ' $export_file
+  '';
+
+  # A deployed state exposing nothing says so.
+  cve_exposure_nothing = mkCve "cve-exposure-nothing" ''
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.deployed.exposure.entries == []' $export_file
+    grep -Fxq 'exposure: nothing exposed' stdout
+    absent '^exposure:$' stdout
   '';
 
   cve_exposure_eval_fails = mkCve "cve-exposure-eval-fails" ''
@@ -354,9 +427,15 @@ in {
     vulnx ${D}
     vulnx ${M}
     exposure ${D} '[${deduced "openssh" "10.6p1" ssh}]'
-    FAKE_NIX_EXPOSURE_FAIL=main tabularium cve clochette >stdout
+    FAKE_NIX_EXPOSURE_FAIL=main tabularium cve clochette >stdout 2>err
     jq -e '.predicate.states.deployed.exposure
       | .corrections == null and .entries[0].name == "openssh" and .entries[0].origin == "deduced"
     ' $export_file
+    jq -e '.predicate
+      | all(.states.deployed, .states.main; (.warnings | index("exposure: corrections of main unreadable")) != null)
+        and .comparisons.deploy.status == "degraded"
+    ' $export_file
+    grep -Fxq 'tabularium: corrections of main unreadable' err
+    grep -Fxq 'fake nix: exposure eval failed' err
   '';
 }

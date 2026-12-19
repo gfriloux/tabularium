@@ -169,6 +169,46 @@ in {
         })
     ];
 
+  # Without `package`, the facts of services.<name>.package.
+  exposure-correction-service-package =
+    check "exposure-correction-service-package"
+    (exposure {
+      config = {
+        services.nscd = svc "glibc" "2.42";
+        tabularium.exposure.nscd = {
+          package = null;
+          exposed = true;
+          reason = "r";
+        };
+      };
+    }).corrections [
+      ((entry "glibc" "2.42")
+        // {
+          name = "nscd";
+          exposed = true;
+          reason = "r";
+        })
+    ];
+
+  # A renamed service is never read: no facts, the correction keeps no package.
+  exposure-correction-renamed =
+    check "exposure-correction-renamed"
+    (map (c: c.package)
+      (exposure {
+        config = {
+          services.old = {
+            enable = true;
+            package = abort "Renaming error";
+          };
+          tabularium.exposure.old = {
+            package = null;
+            exposed = true;
+            reason = "r";
+          };
+        };
+        options.services.old.enable.visible = false;
+      }).corrections) [null];
+
   exposure-no-module = check "exposure-no-module" (exposure {config = {};}).corrections [];
 
   exposure-images = check "exposure-images" [
@@ -200,6 +240,62 @@ in {
     (plain.config.system.build.toplevel.drvPath == withModule.config.system.build.toplevel.drvPath)
     true;
 
+  # One valid entry leaves the toplevel unchanged.
+  exposure-module-inert-entry =
+    check "exposure-module-inert-entry"
+    (plain.config.system.build.toplevel.drvPath
+      == (nixos [
+        openssh
+        module
+        {
+          tabularium.exposure.openssh = {
+            exposed = false;
+            reason = "tailscale only";
+          };
+        }
+      ])
+      .config
+      .system
+      .build
+      .toplevel
+      .drvPath)
+    true;
+
+  # An entry without `reason` (or without `exposed`) fails the build, even beside a valid one.
+  exposure-module-missing =
+    check "exposure-module-missing"
+    (map (bad:
+      (builtins.tryEval
+        (nixos [
+          openssh
+          module
+          {
+            tabularium.exposure = {
+              openssh = {
+                exposed = false;
+                reason = "tailscale only";
+              };
+              x = bad;
+            };
+          }
+        ])
+        .config
+        .system
+        .build
+        .toplevel
+        .drvPath)
+      .success) [
+      {
+        package = pkgs.hello;
+        exposed = false;
+      }
+      {
+        package = pkgs.hello;
+        reason = "r";
+      }
+    ])
+    [false false];
+
   exposure-module-reason =
     check "exposure-module-reason"
     (builtins.tryEval
@@ -225,12 +321,11 @@ in {
     (builtins.any (a: !a.assertion && builtins.match ".*nothing.*" a.message != null) corrected.config.assertions)
     true;
 
-  exposure-module-correction = check "exposure-module-correction" (builtins.filter (c: c.name == "openssh") (exposure {inherit (corrected) config options;}).corrections) [
+  exposure-module-correction = check "exposure-module-correction" (map (c: {inherit (c) name package exposed reason;} // {outputs = c.outputs != [];}) (builtins.filter (c: c.name == "openssh") (exposure {inherit (corrected) config options;}).corrections)) [
     {
       name = "openssh";
-      package = null;
-      version = null;
-      outputs = [];
+      package = "openssh";
+      outputs = true;
       exposed = false;
       reason = "tailscale only";
     }

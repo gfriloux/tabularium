@@ -564,11 +564,30 @@ in {
     jq -c '.predicate.states.main.exposure.entries[0].closure = null' $f >$f.new
     mv $f.new $f
     run urgent skitarii
+    [ $rc = 10 ]
+    # main's exposure is incomplete: every severe fix of the update stays urgent.
+    grep -Fxq 'urgent (3):' stdout
     grep -Fxq 'severe, not exposed: ? (exposure incomplete)' stdout
     absent '^severe, not exposed (' stdout
     grep -Fxq 'exposure:' stdout
     TABULARIUM_NOW=20261109T120100Z run urgent
-    grep -Eq '^skitarii +[0-9]+ +\? +0 +' stdout
+    [ $rc = 10 ]
+    grep -Eq '^skitarii +3 +\? +0 +' stdout
+  '';
+
+  # A deployed state exposing nothing says so, never a bare header.
+  urgent_nothing_exposed = mkUrgent "urgent-nothing-exposed" ''
+    rec skitarii 20261107T213427Z ${C} ${S}
+    export states_extra="$(jq -nc --arg t ${S} '{corrections: "abc", images: 0, entries: []} as $e
+      | {deployed: {status: "scanned", toplevel: $t, exposure: $e}, main: {status: "scanned", exposure: $e}}')"
+    cvex skitarii 20261108T102706Z "$main" ${S} "$update0" "$update0"
+    unset states_extra
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent skitarii
+    [ $rc = 0 ]
+    grep -Fxq 'exposure: nothing exposed' stdout
+    absent '^exposure:$' stdout
   '';
 
   # An old scan has no exposure: the figure is unknown, never 0.

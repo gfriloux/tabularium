@@ -734,6 +734,7 @@ in {
       and .hosts.c.images == null and (.hosts.c | images_marker) == ""
     '';
 
+  # Malformed entries make the exposure incomplete: a severe fix on a package no entry names stays urgent.
   rule_malformed_exposure =
     rule "rule-malformed-exposure"
     {
@@ -745,10 +746,31 @@ in {
       b = exposedHost {
         entries = [
           3
+          (ent "curl" "curl" true [])
+        ];
+      } (entry "CVE-2026-10" "zlib" "9.8");
+      c = exposedHost {
+        entries = [
           {
             name = "x";
             exposed = true;
           }
+          (ent "curl" "curl" true [])
+        ];
+      } (entry "CVE-2026-10" "zlib" "9.8");
+      d = exposedHost {
+        entries = [
+          {
+            name = "x";
+            exposed = "yes";
+            package = "x";
+            closure = [];
+          }
+          (ent "curl" "curl" true [])
+        ];
+      } (entry "CVE-2026-10" "zlib" "9.8");
+      e = exposedHost {
+        entries = [
           ((ent "curl" "curl" true []) // {closure = [4 {version = "1";} {name = "zlib";}];})
         ];
       } (entry "CVE-2026-10" "curl" "9.8");
@@ -757,8 +779,58 @@ in {
     ''
       .hosts.a.exposure == "unknown" and (.hosts.a.urgent | length) == 1
       and .hosts.a.exposureEntries == null
-      and .hosts.b.exposure == "known" and .hosts.b.urgent[0].via == ["curl"]
-      and (.hosts.b.exposureEntries | length) == 1
+      and all(.hosts.b, .hosts.c, .hosts.d;
+              .exposure == "unknown" and (.urgent | map([.id, .package])) == [["CVE-2026-10", "zlib"]]
+              and .severeNotExposed == [])
+      and .hosts.e.exposure == "known" and .hosts.e.urgent[0].via == ["curl"]
+      and (.hosts.e.exposureEntries | length) == 1
+    '';
+
+  # A root whose store name is not the package name: a CVE on that name is on the service.
+  rule_exposed_root_name =
+    rule "rule-exposed-root-name"
+    {h = exposedHost (expo [(ent "searxng" "searxng" true ["openssl" "python3.14-searxng"])]) (entry "CVE-2026-10" "python3.14-searxng" "9.8");}
+    noKev
+    ''
+      (.hosts.h.urgent | length) == 1 and .hosts.h.urgent[0].reasons == ["severity"]
+      and .hosts.h.urgent[0].via == ["searxng"] and .hosts.h.severeNotExposed == []
+    '';
+
+  # images is printed only when it is a number.
+  rule_images_not_a_number =
+    rule "rule-images-not-a-number"
+    {h = host {deployed = withExposure ((expo []) // {images = builtins.fromJSON ''"\u001b[31mX"'';}) (state []);};}
+    noKev
+    ''.hosts.h.images == null and (.hosts.h | images_marker) == "" and ({images: "\u001b[31mX"} | images_marker) == ""'';
+
+  # urgent-report.jq on a predicate whose images is a string: no containers line, no escape.
+  report_images_not_a_number =
+    pkgs.runCommand "tabularium-report-images-not-a-number" {
+      nativeBuildInputs = [pkgs.jq];
+      doc = builtins.toJSON {
+        rule.kev = null;
+        hosts.h = {
+          scan = "2026-12-06T09:00:00Z";
+          scanAgeDays = 1;
+          coverage = "covered";
+          unknown = [];
+          degraded = [];
+          urgent = [];
+          severeNotExposed = [];
+          exposure = "known";
+          exposureEntries = [];
+          images = builtins.fromJSON ''"\u001b[31mX"'';
+          exploitedNoFix = [];
+        };
+      };
+    } ''
+      printf '%s\n' "$doc" >doc.json
+      jq -r -L ${../src/jq} --arg host h -f ${../src/jq/urgent-report.jq} doc.json >report
+      cat report
+      if grep -q '^containers' report; then exit 1; fi
+      if grep -q "$(printf '\033')" report; then exit 1; fi
+      grep -Fxq 'exposure: nothing exposed' report
+      touch $out
     '';
 
   rule_rule_exposure =

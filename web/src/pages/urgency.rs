@@ -121,7 +121,15 @@ fn severe(repo: &Repo, host: &Host, u: &HostUrgency) -> String {
     )
 }
 
-fn exposure_table(entries: &[ExposureEntry]) -> String {
+/// The exposure table; "nothing exposed" only when the exposure is known
+/// (unreadable entries are filtered out of the list).
+fn exposure_table(entries: &[ExposureEntry], known: bool) -> String {
+    if entries.is_empty() && known {
+        return format!(
+            "<h3 id=\"exposure\">exposure</h3>\n{}",
+            p("exposure: nothing exposed")
+        );
+    }
     let rows: Vec<Vec<String>> = entries
         .iter()
         .map(|e| {
@@ -204,7 +212,7 @@ pub fn section(repo: &Repo, host: &Host) -> String {
     };
     let mut out = vec![urgent, severe(repo, host, u), exploited];
     if let Some(entries) = &u.exposure_entries {
-        out.push(exposure_table(entries));
+        out.push(exposure_table(entries, u.exposure_known == Some(true)));
     }
     if let Some(n) = u.images.filter(|n| *n > 0) {
         out.push(p(&format!("containers: {n} images declared, not scanned")));

@@ -686,3 +686,33 @@ fn fleet_has_severe_not_exposed_column() {
     let c = u.find(">exploited, no fix<").expect("exploited head");
     assert!(a < b && b < c, "{index}");
 }
+
+#[test]
+fn an_empty_known_exposure_says_nothing_exposed() {
+    let f = Fixture::new();
+    scanned(&f);
+    let extra = r#""exposure":"known","severeNotExposed":[],"exposureEntries":[],"images":0"#;
+    f.urgency(
+        "nixos",
+        "20261201T100000Z",
+        &predicate(&exposed_host(extra), KEV),
+    );
+    let p = f.generate().read("host/nixos/skitarii.html");
+    assert!(p.contains("<p>exposure: nothing exposed</p>"), "{p}");
+    assert!(!p.contains("exposure-table"), "{p}");
+}
+
+#[test]
+fn an_empty_unknown_exposure_does_not_say_nothing_exposed() {
+    let f = Fixture::new();
+    scanned(&f);
+    let extra = r#""exposure":"unknown","severeNotExposed":[],"exposureEntries":[],"images":0"#;
+    f.urgency(
+        "nixos",
+        "20261201T100000Z",
+        &predicate(&exposed_host(extra), KEV),
+    );
+    let p = f.generate().read("host/nixos/skitarii.html");
+    assert!(!p.contains("nothing exposed"), "{p}");
+    assert!(p.contains("id=\"exposure\""), "{p}");
+}

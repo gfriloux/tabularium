@@ -44,8 +44,11 @@ def entry_text: "\(severity_text)  \(.id | clean)  \(.package | clean) \(.versio
             "exploited, no fix (\($h.exploitedNoFix | length)):",
             ($h.exploitedNoFix[] | "  \(entry_text)  KEV")
           else "exploited, no fix: ? (no KEV catalogue)" end),
-         (if $h.exposureEntries != null then {entries: $h.exposureEntries} | exposure_lines else empty end),
-         (if ($h.images // 0) > 0 then "containers: \($h.images) images declared, not scanned" else empty end)
+         # "nothing exposed" only when it is known: unreadable entries are filtered out of exposureEntries.
+         (if $h.exposureEntries == null then empty
+          elif $h.exposureEntries == [] and $h.exposure != "known" then "exposure:"
+          else {entries: $h.exposureEntries} | exposure_lines end),
+         (if ($h.images | type) == "number" and $h.images > 0 then "containers: \($h.images) images declared, not scanned" else empty end)
        end),
       "",
       $kev_line

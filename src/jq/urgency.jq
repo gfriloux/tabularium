@@ -25,11 +25,13 @@ def exposed_map:
                                     | select(type == "object") | .name | strings])[]) as $p
              (.; .[$p] = ((.[$p] // []) + [$e.name] | unique)))
   else null end;
-# Is an exposure object incomplete: an exposed entry whose closure is not an array (its dependencies are unknown)?
+# Is an exposure object incomplete: an entry that is not an object with a string name and a boolean
+# exposed, or an exposed entry without a string package or whose closure is not an array (its
+# dependencies are unknown)?
 def exposure_incomplete:
   type == "object" and (.entries | type) == "array"
-  and any(.entries[]; type == "object" and .exposed == true and (.name | type) == "string"
-                       and (.package | type) == "string" and (.closure | type) != "array");
+  and any(.entries[]; type != "object" or (.name | type) != "string" or (.exposed | type) != "boolean"
+                      or (.exposed and ((.package | type) != "string" or (.closure | type) != "array")));
 # The usable entries of an exposure object, reduced to what the site shows; null when unusable.
 def exposure_entries:
   if type == "object" and (.entries | type) == "array" then
@@ -146,4 +148,4 @@ def scan_cell:
     + (if (.scanAgeDays // 0) > 7 then " [\(.scanAgeDays) d old]" else "" end) end;
 def severe_cell:
   if urgent_cell == "?" or (.exposure // "unknown") == "unknown" then "?" else "\(.severeNotExposed | length)" end;
-def images_marker: if (.images // 0) > 0 then " [\(.images) images not scanned]" else "" end;
+def images_marker: if (.images | type) == "number" and .images > 0 then " [\(.images) images not scanned]" else "" end;

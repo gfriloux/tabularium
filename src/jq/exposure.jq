@@ -24,7 +24,10 @@ def exposure_entries($deduced; $corrections):
 
 # Input: an exposure object (only name, exposed, origin and reason of each entry are read).
 def exposure_lines:
-  "exposure:",
-  ([.entries[] | [.name, (if .exposed == true then "exposed" else "not exposed" end),
-                  (if .origin == "deduced" then "deduced" else "\"\(.reason // "" | clean)\"" end)]]
-   | table | "  " + .);
+  if .entries == [] then "exposure: nothing exposed"
+  else
+    "exposure:",
+    ([.entries[] | [.name, (if .exposed == true then "exposed" else "not exposed" end),
+                    (if .origin == "deduced" then "deduced" else "\"\(.reason // "" | clean)\"" end)]]
+     | table | "  " + .)
+  end;

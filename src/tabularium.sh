@@ -433,7 +433,7 @@ cve_exposure() {
   # A closure holds thousands of paths: it stays in files.
   nix path-info -r "$toplevel" </dev/null >"$dir/paths" || : >"$dir/paths"
   # Per exposed entry: "<index> <roots…>", the roots being its outputs found in the
-  # state's paths, else the state's paths named as its package.
+  # state's paths and the state's paths named as its package.
   jq -r -L "$TABULARIUM_JQ" --rawfile paths "$dir/paths" '
     include "exposure";
     ($paths | split("\n") | map(select(. != ""))) as $p
@@ -441,8 +441,7 @@ cve_exposure() {
     | [$p[] | {path: ., name: store_name.name}] as $named
     | to_entries[] | select(.value.exposed == true)
     | .value as $e
-    | ([$e.outputs[] | select($in[.] == true)]) as $out
-    | (if $out != [] then $out else [$named[] | select(.name == $e.package) | .path] end) as $roots
+    | ([$e.outputs[] | select($in[.] == true)] + [$named[] | select(.name == $e.package) | .path] | unique) as $roots
     | ([.key] + $roots) | map(tostring) | join(" ")' "$dir/entries.json" >"$dir/roots"
   : >"$dir/closures"
   while read -r i line; do
@@ -451,12 +450,10 @@ cve_exposure() {
       jq -nc --argjson i "$i" '{i: $i, closure: null}' >>"$dir/closures"
       continue
     fi
-    jq -Rnc -L "$TABULARIUM_JQ" --argjson i "$i" --slurpfile e "$dir/entries.json" '
+    # The roots stay: their store name may not be the package name (python3.14-searxng).
+    jq -Rnc -L "$TABULARIUM_JQ" --argjson i "$i" '
       include "exposure";
-      $ARGS.positional as $roots
-      | [inputs | select(. != "" and (IN($roots[]) | not)) | store_name
-         | select(.name != $e[0][$i].package)] | unique | {i: $i, closure: .}' \
-      --args "${roots[@]}" <"$dir/closure" >>"$dir/closures"
+      [inputs | select(. != "") | store_name] | unique | {i: $i, closure: .}' <"$dir/closure" >>"$dir/closures"
   done <"$dir/roots"
   jq -c --slurpfile closures "$dir/closures" --slurpfile eval "$dir/eval.json" \
     --arg commit "${TABULARIUM_CORRECTIONS_COMMIT:-}" '
@@ -467,6 +464,9 @@ cve_exposure() {
        images: $eval[0].images}' "$dir/entries.json" >"$dir/exposure.json"
   jq -r '.entries[] | select(.exposed == true and .closure == null) | "exposure: no closure for \(.name)"' \
     "$dir/exposure.json" >&3
+  if [ "${TABULARIUM_CORRECTIONS_UNREADABLE:-false}" = true ]; then
+    echo "exposure: corrections of main unreadable" >&3
+  fi
   cat "$dir/exposure.json"
   rm -rf "$dir"
 }
@@ -551,7 +551,7 @@ cve_summary() {
     include "exposure";
     .predicate
     | comparison_lines(.states; .comparisons; false),
-      (.states.deployed.exposure | select(type == "object" and (.entries // []) != []) | "", exposure_lines)' "$1"
+      (.states.deployed.exposure | select(type == "object" and (.entries | type) == "array") | "", exposure_lines)' "$1"
   echo
   echo "export: $1"
 }
@@ -596,10 +596,15 @@ cve() {
   work=$(mktemp -d)
   TABULARIUM_CORRECTIONS_FILE=$work/corrections.json
   TABULARIUM_CORRECTIONS_COMMIT=$main
+  TABULARIUM_CORRECTIONS_UNREADABLE=false
   if ! nix eval --json --impure "git+file://$PWD?rev=$main#$attr" \
-    --apply "s: (import $TABULARIUM_NIX/exposure.nix s).corrections" >"$TABULARIUM_CORRECTIONS_FILE" 2>/dev/null; then
+    --apply "s: (import $TABULARIUM_NIX/exposure.nix s).corrections" >"$TABULARIUM_CORRECTIONS_FILE" 2>"$work/corrections.err"; then
+    # Deduced entries only; every state with an exposure says so (its comparisons are degraded).
+    echo "tabularium: corrections of main unreadable" >&2
+    tail -n 5 "$work/corrections.err" >&2
     echo null >"$TABULARIUM_CORRECTIONS_FILE"
     TABULARIUM_CORRECTIONS_COMMIT=""
+    TABULARIUM_CORRECTIONS_UNREADABLE=true
   fi
 
   # The deployed toplevel is the recorded store path; its config is only known
