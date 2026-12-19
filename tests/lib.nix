@@ -119,7 +119,7 @@
       TABULARIUM_SBOM_NIX = "/fake/sbom.nix";
       TABULARIUM_BOMBON = "/fake/bombon";
       TABULARIUM_NIXPKGS = "/fake/nixpkgs";
-      TABULARIUM_IMPORTANT_NIX = "${../src/important.nix}";
+      TABULARIUM_NIX = "${../src}";
       TABULARIUM_CVE_JQ = "${../src/cve.jq}";
       TABULARIUM_JQ = "${../src/jq}";
     };

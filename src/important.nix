@@ -4,33 +4,7 @@
 # failing the whole list.
 system: let
   inherit (system) config;
-  options = system.options or {};
-
-  try = v: let
-    r = builtins.tryEval v;
-  in
-    if r.success
-    then r.value
-    else null;
-
-  # { name, version } of a derivation-like value, or null.
-  describe = p: let
-    parsed = builtins.parseDrvName (p.name or "");
-    name = try (p.pname or parsed.name);
-    version = try (p.version or parsed.version);
-  in
-    if builtins.isAttrs p && builtins.isString name && builtins.isString version && name != ""
-    then {inherit name version;}
-    else null;
-
-  # Renamed options abort when read, which tryEval cannot catch; they are invisible.
-  # A whole renamed module is itself an invisible option, and traces when read.
-  renamed = ns: n: let
-    o = try (options.${ns}.${n} or {});
-  in
-    try (o.enable.visible or true)
-    == false
-    || (try (o._type or "") == "option" && try (o.visible or true) == false);
+  inherit (import ./lib.nix (system.options or {})) try describe renamed;
 
   # Packages of the enabled modules of one namespace (services, programs…).
   enabled = ns: let

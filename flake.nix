@@ -46,13 +46,15 @@
         TABULARIUM_SBOM_NIX = "${./src/sbom.nix}";
         TABULARIUM_BOMBON = "${bombonPatched}";
         TABULARIUM_NIXPKGS = "${nixpkgs}";
-        TABULARIUM_IMPORTANT_NIX = "${./src/important.nix}";
+        TABULARIUM_NIX = "${./src}";
         TABULARIUM_CVE_JQ = "${./src/cve.jq}";
         TABULARIUM_JQ = "${./src/jq}";
       };
       text = builtins.readFile ./src/tabularium.sh;
     };
   in {
+    nixosModules.default = import ./src/module.nix;
+
     packages.${system} = {
       inherit tabularium;
       tabularium-web = tabulariumWeb;

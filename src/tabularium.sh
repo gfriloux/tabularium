@@ -440,7 +440,7 @@ cve_state() {
     path=$target
   fi
   if [ -n "$config" ]; then
-    important=$(nix eval --json --impure "$config" "$@" --apply "import $TABULARIUM_IMPORTANT_NIX") || important=null
+    important=$(nix eval --json --impure "$config" "$@" --apply "import $TABULARIUM_NIX/important.nix") || important=null
   fi
 
   dir=$(mktemp -d)
