@@ -29,5 +29,11 @@
     inherit (b.__internal) buildtimeDependencies;
     runtimeDependencies = drv: _: b.__internal.runtimeDependencies drv [];
   };
+
+  # bombon walks the whole build graph once per extra path and keeps every
+  # walk: with the packages of a workstation the evaluation went past 14 GB
+  # (1.4 GB without them). One derivation that names them all gives one walk,
+  # 2.1 GB. It is never built.
+  carrier = pkgs.runCommand "tabularium-named" {inherit named;} "";
 in
-  buildBom config.system.build.toplevel {extraPaths = named;}
+  buildBom config.system.build.toplevel {extraPaths = [carrier];}
