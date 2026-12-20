@@ -23,6 +23,7 @@
 // import ../tests/exposure.nix {inherit pkgs;}
 // import ../tests/exposure-jq.nix {inherit pkgs;}
 // import ../tests/images-jq.nix {inherit pkgs;}
+// import ../tests/vex-jq.nix {inherit pkgs;}
 // import ../tests/cve-diff.nix {inherit pkgs;}
 // import ../tests/urgency-rule.nix {inherit pkgs;}
 // import ../tests/cve.nix {inherit pkgs;}
