@@ -1,6 +1,6 @@
 # What a NixOS system ({ config, options, … }) exposes: the services its
 # configuration enables (system and home-manager), the owner's corrections
-# (module.nix) and the number of OCI images. Anything that throws is dropped.
+# (module.nix), the OCI containers it declares and their number. Anything that throws is dropped.
 system: let
   inherit (system) config;
   options = system.options or {};
@@ -74,8 +74,37 @@ system: let
     l);
 
   entries = try (config.tabularium.exposure or {});
-  containers = try (config.virtualisation.oci-containers.containers or {});
+  declared = try (config.virtualisation.oci-containers.containers or {});
+
+  # Name, image and whether the configuration builds it (a tarball or a stream).
+  containers =
+    if builtins.isAttrs declared
+    then
+      map (n: let
+        c = declared.${n};
+        image = try (c.image or null);
+      in {
+        name = n;
+        image =
+          if builtins.isString image
+          then image
+          else null;
+        built = try (c.imageFile or null) != null || try (c.imageStream or null) != null;
+      }) (builtins.sort (a: b: a < b) (builtins.attrNames declared))
+    else [];
 in {
+  inherit containers;
+  # Legacy hosts set `system` in nixosSystem and leave hostPlatform unset: the
+  # evaluated pkgs then carry the platform.
+  platform = let
+    p = try (config.nixpkgs.hostPlatform.system or null);
+    q = try (system.pkgs.stdenv.hostPlatform.system or null);
+  in
+    if builtins.isString p
+    then p
+    else if builtins.isString q
+    then q
+    else null;
   deduced = uniqueSorted (services (try (config.services or {})) (n: !renamed "services" n && !selfEnabled n) ++ homeServices);
   corrections =
     if builtins.isAttrs entries
@@ -98,7 +127,7 @@ in {
         // facts package) (builtins.attrNames entries))
     else [];
   images =
-    if builtins.isAttrs containers
-    then builtins.length (builtins.attrNames containers)
+    if builtins.isAttrs declared
+    then builtins.length (builtins.attrNames declared)
     else 0;
 }
