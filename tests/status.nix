@@ -130,6 +130,51 @@ in {
     grep -Eq '^main → update: ' stdout
   '';
 
+  # Images of a deploy comparison: `status <host>` prints the sums, what was not compared and the fixed CVEs.
+  status_host_images = mkStatus "status-host-images" ''
+    ${skitarii}
+    imgs='{"web":{"status":"changed","from":"sha256:a","to":"sha256:b","new":[],"remaining":[],
+             "fixed":[{"id":"CVE-2099-0001","package":"busybox","version":"1.0","type":"apk","severity":"9.8","fix":"fixed"},
+                      {"id":"CVE-2099-0002","package":"musl","version":"1.0","type":"apk","severity":null,"fix":"fixed"}]},
+           "db":{"status":"added","from":null,"to":"sha256:c","fixed":[],"new":[],"remaining":[]},
+           "old":{"status":"removed","from":"sha256:d","to":null,"fixed":[],"new":[],"remaining":[]},
+           "a":{"status":"partial","from":"sha256:e","to":null,"fixed":[],"new":[],"remaining":[]},
+           "b":{"status":"not scanned","from":null,"to":null,"fixed":[],"new":[],"remaining":[]}}'
+    cvex skitarii 20261108T102706Z "$main" ${S} "$(jq -c --argjson i "$imgs" '. + {images: $i, status: "degraded"}' <<<${pkgs.lib.escapeShellArg deploy6})"
+    tabularium status skitarii >stdout
+    cat stdout
+    grep -qx '  images: fixed 2, new 0, remaining 0, added: db, removed: old, not compared: a, b' stdout
+    grep -qx '  fixed, image web:' stdout
+    grep -qx '    9.8  CVE-2099-0001  busybox 1.0' stdout
+    grep -qx '    -  CVE-2099-0002  musl 1.0' stdout
+    absent 'null' stdout
+    grep -Eq '^deployed → main: .*\[degraded: image a\]$' stdout
+  '';
+
+  status_host_images_missing_source = mkStatus "status-host-images-missing-source" ''
+    ${skitarii}
+    imgs='{"a":{"status":"partial","from":"sha256:e","to":null,"fixed":[],"new":[],"remaining":[]}}'
+    cvex skitarii 20261108T102706Z "$main" ${S} "$(jq -c --argjson i "$imgs" '. + {images: $i, status: "degraded", missingSources: ["osv"]}' <<<${pkgs.lib.escapeShellArg deploy6})"
+    tabularium status skitarii >stdout
+    grep -Eq '^deployed → main: .*\[degraded: osv, image a\]$' stdout
+  '';
+
+  # Warnings alone: the bracket stays as it was.
+  status_host_degraded_warnings_only = mkStatus "status-host-degraded-warnings-only" ''
+    ${skitarii}
+    cvex skitarii 20261108T102706Z "$main" ${S} "$(jq -c '. + {status: "degraded"}' <<<${pkgs.lib.escapeShellArg deploy6})"
+    tabularium status skitarii >stdout
+    grep -Eq '^deployed → main: .*\[degraded: \]$' stdout
+  '';
+
+  # No container: no line about images.
+  status_host_images_none = mkStatus "status-host-images-none" ''
+    ${skitarii}
+    cvex skitarii 20261108T102706Z "$main" ${S} "$(jq -c '. + {images: {}}' <<<${pkgs.lib.escapeShellArg deploy6})"
+    tabularium status skitarii >stdout
+    absent 'images:' stdout
+  '';
+
   status_host_unavailable = mkStatus "status-host-unavailable" ''
     rec skitarii 20261107T213427Z ${C} ${S}
     export states_extra='{"update":{"status":"skipped","reason":"upstream unavailable"}}'

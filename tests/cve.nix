@@ -642,6 +642,19 @@ in {
     absent 'main: image' stdout
   '';
 
+  cve_image_not_scanned_both_states = mkCve "cve-image-not-scanned-both-states" ''
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    exposure ${D} '[]' '[]' 1 '[${ctr "web" img "false"}]'
+    exposure ${M} '[]' '[]' 1 '[${ctr "web" img "false"}]'
+    tabularium cve clochette >stdout 2>err
+    grep -Fxq 'deployed: image web not scanned (registry unreadable)' stdout
+    grep -Fxq 'main: image web not scanned (registry unreadable)' stdout
+    test "$(grep -n 'image web not scanned' stdout | cut -d: -f1 | head -1)" -lt "$(grep -n '^main: image' stdout | cut -d: -f1)"
+    grep -Fxq '  images: fixed 0, new 0, remaining 0, not compared: web' stdout
+  '';
+
   cve_images_null_when_eval_fails = mkCve "cve-images-null-when-eval-fails" ''
     ${deployedThenMain}
     vulnx ${D}
