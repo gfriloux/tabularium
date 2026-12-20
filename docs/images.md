@@ -1,0 +1,148 @@
+# Container images
+
+`tabularium cve <host>` scans the images each state declares
+(`virtualisation.oci-containers.containers`) and judges their CVEs with the
+rule of [exposure.md](exposure.md). Renovate moves the images; tabularium
+judges what `main` declares.
+
+## What is scanned
+
+| Image | Scanned | `reason` when not |
+|---|---|---|
+| `name@sha256:<64 hex>` or `name:tag@sha256:…` | yes, inventory cached | |
+| Tag only | yes, at today's digest, never cached; comparisons `degraded` (`image <name>: not pinned by digest`) | |
+| `imageFile` or `imageStream` (built by Nix), no `image` string | no | `built by Nix` |
+| Private registry, registry down, inventory that is not CycloneDX | no | `registry unreadable` |
+| grype fails (exit code, unreadable report) | no | `scan failed` |
+| `--no-images` | no, nothing downloaded | `skipped` |
+| State `skipped` or `failed`, or containers that do not evaluate | `images` null | |
+| Containers outside `virtualisation.oci-containers` | no | |
+
+An image that is not scanned is named, never counted as clean. A failing image
+never fails `cve`: export written, exit 0, the last 20 lines of the tool on
+stderr (`<state>: <container>: …`), never in the export.
+
+## Files and network
+
+| What | Where | Size |
+|---|---|---|
+| Inventory (syft, CycloneDX) | `$TABULARIUM_STORE/.images/<hex>.<platform>.cdx.json`, `<platform>` is `linux_amd64`, `linux_arm64` or `any` | per image |
+| grype database | `$TABULARIUM_STORE/.grype/` | 1.2 GB downloaded, 4.3 GB on disk |
+| Work of one run (syft cache, empty Docker config, home) | temporary directory | removed at the end |
+
+| Leaves the machine | To |
+|---|---|
+| Registry pulls of the declared images (syft) | each image's registry |
+| grype database, one `grype db update` per state | grype's public database |
+
+Nothing about the fleet is sent. syft and grype run with an emptied
+environment (`env -i`): `PATH`, a `HOME` inside the run, `TMPDIR`, the proxy
+and certificate variables of the caller. No registry credential is read, even
+when one exists on the machine (docker, podman, `SYFT_REGISTRY_*`). Both tools
+have their update check off. The platform asked is the host's
+(`nixpkgs.hostPlatform`, else the system of the evaluated `pkgs`).
+
+An inventory is keyed by digest and platform: a pinned digest is often a
+multi-arch index. It is written once and never recomputed:
+
+```fish
+rm $TABULARIUM_STORE/.images/<hex>.linux_amd64.cdx.json
+```
+
+## Time
+
+| Step | Measured |
+|---|---|
+| grype, one scan | 112 s (it reads its whole database at each start) |
+| grype, two scans in parallel | 113 s |
+| Database, first download | 3 to 6 min |
+| syft, small public image | 4 s |
+| syft, large image | 77 s |
+
+Per state: one `grype db update`, then the scans, 4 at a time, with auto-update
+off. A digest is scanned once per run, whatever the states or containers that
+name it. A later `cve` costs about 2 min per batch of 4 images per state that
+has images not already scanned in the run. grype results are not cached (the
+database moves daily).
+
+Measured on the largest host: to fill (Task 9)
+
+## What the commands show
+
+| Command | Images |
+|---|---|
+| `tabularium cve <host>` | per comparison `images: fixed N, new N, remaining N` plus `, added: …`, `, removed: …`, `, not compared: …`; `[degraded: image <name>]`; `<state>: image <name> not scanned (<reason>)` |
+| `tabularium urgent` | column `severe, no image fix`; `[N images not scanned]` after the scan date |
+| `tabularium urgent <host>` | `<container>: <package>` on image entries, list `severe, no image fix`, `containers: N images, M scanned, K not scanned (<name>: <reason>)`, `main: <name>: <reason>` lines (indented) |
+| `tabularium status <host>` | line `severe, no image fix` |
+| `tabularium web` | fleet column and marker; host page: table of images (name, image, pinned, status, CVE count) and the list |
+
+## Comparison (`deployed → main`, per container name)
+
+| Case | Result |
+|---|---|
+| Same digest, both scanned | `same`: its CVEs are `remaining` |
+| Different digests, both scanned | `changed`: `fixed`, `new`, `remaining` by `(id, package)` |
+| Exactly one side scanned | `partial`: nothing fixed nor new; comparison `degraded` |
+| Neither side scanned | `not scanned`: no claim, not `degraded`; named in `not compared` |
+| Only in `deployed` | `removed`: its CVEs are in no list |
+| Only in `main` | `added`: its CVEs are `new` |
+
+`main → update` does not touch images.
+
+## Rule
+
+An image CVE is judged on the deployed state, matched to exposure by
+container name (`openssl` in an image is not `openssl` on the host). Exposure
+unknown is judged exposed.
+
+| Case | Class |
+|---|---|
+| Fixed by deploy, in KEV | `urgent`, action `deploy` |
+| Fixed by deploy, severity ≥ 9, container exposed | `urgent`, reason `severity`, `via` the container |
+| Fixed by deploy, severity ≥ 9, container not exposed | `severe, not exposed` |
+| Not fixed by deploy, in KEV | `exploited, no fix` |
+| Not fixed by deploy, severity ≥ 9, container exposed, not in KEV | `severe, no image fix` |
+| Not fixed by deploy, severity ≥ 9, container not exposed | not listed |
+| Container removed by `main` | not listed |
+| Deployed image not scanned | nothing claimed; `[N images not scanned]` |
+| `main`'s image not scanned | KEV and severe-exposed CVEs stay in their "no fix" list, marked `fix unknown` |
+
+`severe, no image fix` does not change the exit code of `urgent` (10 only for
+`urgent`). Images never make exit 11. One source (grype): no tier.
+
+| Fix text | Meaning |
+|---|---|
+| `fix upstream` | grype knows a fixed version; the image's publisher is late |
+| `no fix known` | grype knows none |
+| `fix unknown` | `main`'s image was not scanned |
+
+## Declare a container not exposed
+
+A container is exposed unless the owner says otherwise, with a reason, in the
+same option as services. A package correction (`tabularium.exposure.curl`)
+does not reach images.
+
+```nix
+{
+  # Deduced as exposed (a declared container), but no published port.
+  tabularium.exposure.redis = {
+    exposed = false;
+    reason = "no published port, reached by the application only";
+  };
+}
+```
+
+Rescan after the commit on `main`: `tabularium cve <host>`, then
+`tabularium urgent`.
+
+## Limits
+
+| Limit | Effect |
+|---|---|
+| Two `tabularium cve` at once | share `.grype`; worst case `scan failed` |
+| An interrupted run | leaves temporary directories |
+| Images built by Nix, private registries | not scanned |
+| One source (grype) | no `solid`/`triage` tier |
+| Ports are not read | a sidecar without a published port is exposed until declared |
+| A scan made before images | every declared image counts as not scanned |

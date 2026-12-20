@@ -16,7 +16,7 @@ never dropped.
 | `programs`, `virtualisation`, `environment.systemPackages`, home-manager packages | never deduced |
 | A service without a `package` option | not seen: declare it |
 | The kernel | unchanged: urgent through KEV only |
-| `virtualisation.oci-containers` images | counted (`[N images not scanned]`), not scanned |
+| `virtualisation.oci-containers` containers | yes, label = container name, `container` in the table; scanned, see [images.md](images.md) |
 
 A package declared not exposed is not exposed as a dependency either: the
 correction wins over the closure. It stays exposed as the own package of
@@ -75,6 +75,25 @@ entry takes it. A home-manager service needs `package`.
 }
 ```
 
+## Containers
+
+| Rule | |
+|---|---|
+| A declared container (`virtualisation.oci-containers`) | exposed by default, no `package` nor closure |
+| Same option | `tabularium.exposure.<container name>`, `exposed` and `reason`, no `package` needed |
+| Service and container of the same name | one correction for both |
+| Match with an image CVE | by container name; a package correction never reaches an image |
+| Exposure unknown | judged exposed |
+
+```nix
+tabularium.exposure.redis = {
+  exposed = false;
+  reason = "no published port, reached by the application only";
+};
+```
+
+Scan, comparison and rule: [images.md](images.md).
+
 ## When a correction takes effect
 
 | Step | Command |
@@ -105,7 +124,8 @@ exploited, no fix (0):
 exposure:
   openssh     exposed      deduced
   postgresql  not exposed  "listens on the internal network only"
-containers: 6 images declared, not scanned
+  traefik     exposed      deduced  container
+containers: 6 images, 5 scanned, 1 not scanned (db: registry unreadable)
 ```
 
 | Message | Meaning |
@@ -114,9 +134,9 @@ containers: 6 images declared, not scanned
 | `severe, not exposed: ? (exposure incomplete)` | an exposed entry has no known dependency list, or an entry is malformed; severe CVEs stay urgent |
 | `exposure: nothing exposed` | the deployed state exposes nothing |
 
-`severe, not exposed` and images do not change the exit code of
-`tabularium urgent`. `tabularium status <host>` shows the `severe, not exposed`
-line; the overview shows the images marker.
+`severe, not exposed` and `severe, no image fix` do not change the exit code
+of `tabularium urgent`; images not scanned neither. `tabularium status <host>`
+shows both lines; the overview shows the images marker.
 
 ## Limits
 
@@ -128,5 +148,5 @@ line; the overview shows the images marker.
 | What a unit adds beside its package (wrappers, plugins, `path`) | not in the closure |
 | Match by package name alone | two versions of a package cannot be told apart; errs towards exposed |
 | `programs` and `virtualisation` | never deduced; declare them |
-| Container images | counted, not scanned (next piece) |
+| Container ports | not read: a container is exposed until declared otherwise |
 | A correction applies to older states by name | a recent declaration can describe a service that was different then |
