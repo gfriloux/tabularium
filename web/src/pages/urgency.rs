@@ -129,6 +129,8 @@ fn no_image_fix(repo: &Repo, host: &Host, u: &HostUrgency) -> String {
     else {
         let why = if u.severe_no_image_fix.is_none() {
             format!("images not scanned, rescan: tabularium cve {}", host.name)
+        } else if no_image_scanned(u) {
+            "no image scanned".to_string()
         } else {
             "exposure unknown".to_string()
         };

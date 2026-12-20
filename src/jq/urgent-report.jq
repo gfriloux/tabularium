@@ -55,6 +55,7 @@ def containers_lines:
          (if $h | no_fix_cell == "?" then
             (if $h.severeNoImageFix == null
              then "severe, no image fix: ? (images not scanned, rescan: tabularium cve \($host | clean))"
+             elif $h | no_image_scanned then "severe, no image fix: ? (no image scanned)"
              else "severe, no image fix: ? (exposure unknown)" end)
           else
             "severe, no image fix (\($h.severeNoImageFix | length)):",

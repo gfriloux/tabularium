@@ -1043,6 +1043,8 @@ in {
       and .hosts.h.images == {declared: 1, scanned: 0, notScanned: [{name: "web", reason: "registry unreadable"}],
                               mainNotScanned: []}
       and (.hosts.h | images_marker) == " [1 image not scanned]"
+      # Nothing was read: never 0.
+      and (.hosts.h | no_fix_cell) == "?"
     '';
 
   rule_image_and_package_same_name =
@@ -1158,6 +1160,8 @@ in {
       .hosts.h.images.declared == 4 and .hosts.h.images.scanned == 3
       and (.hosts.h | images_marker) == " [1 image not scanned]"
       and (.hosts.i | images_marker) == ""
+      # One image scanned: the figure stays, the marker carries the rest.
+      and (.hosts.h | no_fix_cell) == "0"
     '';
 
   rule_main_only_unscanned =

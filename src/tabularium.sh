@@ -579,11 +579,15 @@ cve_images() {
     printf '%s\n' "${job_of[$key]}" >"$dir/$i.job"
   done
   if [ "${#jobs[@]}" -gt 0 ]; then
-    # One download of the database, not one per job. Not fatal: grype works with the
-    # database it has; without any, the scans fail as "scan failed".
-    if ! env -i -C "$dir" "${TABULARIUM_IMAGES_ENV[@]}" grype db update -q </dev/null >/dev/null 2>"$dir/db.err"; then
-      tail -n 20 "$dir/db.err" | LC_ALL=C tr '\000-\011\013-\037\177' '?' |
-        while IFS= read -r f; do printf '%s: grype db update: %s\n' "$state" "$f"; done >&2
+    # One download of the database per run, not one per job nor per state: both sides of
+    # the deploy comparison are matched against the same database. Not fatal: grype works
+    # with the database it has; without any, the scans fail as "scan failed".
+    if [ ! -e "$TABULARIUM_IMAGES_RUN/db-updated" ]; then
+      : >"$TABULARIUM_IMAGES_RUN/db-updated"
+      if ! env -i -C "$dir" "${TABULARIUM_IMAGES_ENV[@]}" grype db update -q </dev/null >/dev/null 2>"$dir/db.err"; then
+        tail -n 20 "$dir/db.err" | LC_ALL=C tr '\000-\011\013-\037\177' '?' |
+          while IFS= read -r f; do printf '%s: grype db update: %s\n' "$state" "$f"; done >&2
+      fi
     fi
     for j in "${jobs[@]}"; do
       if [ "$running" -ge "$IMAGES_JOBS" ]; then
@@ -601,7 +605,11 @@ cve_images() {
     wait
     for j in "${jobs[@]}"; do
       if [ "$(cat "$dir/$j.grype.code")" != 0 ] ||
-        ! jq -c -L "$TABULARIUM_JQ" 'include "images"; {status: "scanned", cves: grype_cves, db: grype_db}' \
+        ! jq -c -L "$TABULARIUM_JQ" '
+          include "images";
+          # A report without its list of matches says nothing: never 0 CVEs.
+          if (.matches | type) != "array" then error("grype: report without matches")
+          else {status: "scanned", cves: grype_cves, db: grype_db} end' \
           "$dir/$j.grype.json" >"$dir/$j.result.json" 2>>"$dir/$j.grype.err"; then
         echo '{"status":"not scanned","reason":"scan failed","cves":null}' >"$dir/$j.result.json"
       fi
@@ -690,7 +698,13 @@ cve_state() {
     jq -nc --arg p "$path" --arg r "vulnxscan exited $code" '{status: "failed", toplevel: $p, reason: $r}'
     return
   fi
-  cve_images "$name" >"$dir/images.json"
+  # Only the deploy comparison has images: scanning the update state's would be for nothing.
+  if [ "$name" = update ]; then
+    echo null >"$dir/images.json"
+    echo null >"$TABULARIUM_IMAGES_DB_FILE"
+  else
+    cve_images "$name" >"$dir/images.json"
+  fi
   # A failing scanner only shows as a WARNING (or worse) line in vulnxscan's log.
   grep -E '^(WARNING|ERROR|CRITICAL)' "$dir/log" | jq -Rn '[inputs]' >"$dir/warnings.json" || echo '[]' >"$dir/warnings.json"
   # vulnxscan drops CVEs that a nixpkgs patch file names; its log is where they show.
@@ -709,10 +723,7 @@ cve_state() {
     | {status: "scanned", toplevel: $p,
        sources: [$all[] | . as $s | select($warnings[0] | map(ascii_downcase | contains($s)) | any | not)],
        warnings: ($warnings[0] | map(select(. as $w | $all | map(. as $s | $w | ascii_downcase | contains($s)) | any | not)))
-                 + ($exposure_warnings | split("\n") | map(select(. != "")))
-                 # A tag may name another image on the host than the one scanned.
-                 + [$images[0] // [] | .[] | select(.status == "scanned" and .pinned == false)
-                    | "image \(.name): not pinned by digest"],
+                 + ($exposure_warnings | split("\n") | map(select(. != ""))),
        cves: $cves, patched: $patched[0], important: $important, exposure: $exposure[0],
        images: $images[0], imagesDb: $images_db[0]}'); then
     state=$(jq -nc --arg p "$path" '{status: "failed", toplevel: $p, reason: "unreadable vulnxscan report"}')
@@ -834,7 +845,8 @@ cve() {
   else
     nixpkgs=$(jq -c --arg h "$head" '.to = $h' <<<"$nixpkgs")
     if [ "$head" = "$locked" ]; then
-      update=$main_state
+      # The same export as a scan of its own: the update state has no images.
+      update=$(jq -c 'if .status == "scanned" then .images = null | .imagesDb = null else . end' <<<"$main_state")
     else
       update=$(cve_state update "git+file://$PWD?rev=$main#$attr.config.system.build.toplevel" \
         "git+file://$PWD?rev=$main#$attr" "$no_build" --override-input nixpkgs "github:NixOS/nixpkgs/$head")

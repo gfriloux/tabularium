@@ -30,9 +30,12 @@ else
   | ($gone_all | map(select(certain))) as $gone
   | (($from.important // []) | map({key: .name, value: .version}) | from_entries) as $before
   | (if $ARGS.named.images == true then image_comparison($from.images; $to.images) else null end) as $images
+  # A tag only: the image on the host may not be the one scanned.
+  | (if $ARGS.named.images == true then [($from.images, $to.images) | arrays[]
+       | select(type == "object" and .status == "scanned" and .pinned == false)] else [] end) as $unpinned
   | {
       status: (if $missing == [] and ($from.warnings // []) + ($to.warnings // []) == []
-                  and (($images // {}) | all(.[]; .status != "partial"))
+                  and (($images // {}) | all(.[]; .status != "partial")) and $unpinned == []
                then "ok" else "degraded" end),
       missingSources: $missing,
       fixed: (($gone | map(select(key as $k | $patched | index($k) | not)) | tiers)

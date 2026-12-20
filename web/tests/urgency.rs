@@ -846,3 +846,55 @@ fn image_name_is_escaped() {
     assert!(p.contains("&lt;b&gt;x: openssl"), "{p}");
     assert!(!p.contains("<b>x"), "{p}");
 }
+
+#[test]
+fn an_image_entry_never_marks_the_host_package() {
+    let f = Fixture::new();
+    scanned(&f);
+    // The host's openssl (KEV_ID) is fixed by nothing; the image web has the same CVE and package, urgent.
+    let image_urgent = entry(
+        KEV_ID,
+        "openssl",
+        "9.8",
+        r#","tier":"image","action":"deploy","reasons":["severity"],"via":["web"],"image":"web""#,
+    );
+    let image_exploited = entry(
+        KEV_ID,
+        "openssl",
+        "9.8",
+        r#","image":"web","fixUnknown":false"#,
+    );
+    let h = host_json(SCAN, "[]", "[]", &image_urgent, &image_exploited);
+    f.urgency("nixos", "20261201T100000Z", &predicate(&h, KEV));
+    let site = f.generate();
+    let cve = site.read(&format!("cve/{KEV_ID}.html"));
+    assert!(!cve.contains("[urgent]"), "{cve}");
+    assert!(!cve.contains("[exploited"), "{cve}");
+    let host = site.read("host/nixos/skitarii.html");
+    assert!(host.contains("web: openssl"), "{host}");
+    assert!(!host.contains("openssl <span class=\"warn\">"), "{host}");
+    let index = site.read("cve/index.html");
+    let r = list_row(&index, KEV_ID);
+    assert!(!r.contains("[urgent]") && !r.contains("[exploited"), "{r}");
+}
+
+#[test]
+fn no_image_scanned_makes_the_no_fix_figure_unknown() {
+    let h = image_host("web").replace(
+        r#""images":{"declared":3,"scanned":2,"notScanned":[{"name":"db","reason":"registry unreadable"}]"#,
+        r#""images":{"declared":3,"scanned":0,"notScanned":[{"name":"db","reason":"registry unreadable"}]"#,
+    );
+    assert!(h.contains(r#""scanned":0"#), "{h}");
+    let f = Fixture::new();
+    scanned(&f);
+    f.urgency("nixos", "20261201T100000Z", &predicate(&h, KEV));
+    let site = f.generate();
+    let r = row(&site.read("index.html"), "skitarii");
+    assert_eq!(cells(&r)[NO_FIX_COL], "?", "{r}");
+    let p = site.read("host/nixos/skitarii.html");
+    assert!(
+        p.contains("severe, no image fix: ? (no image scanned)"),
+        "{p}"
+    );
+    assert!(!p.contains("id=\"no-image-fix\""), "{p}");
+}

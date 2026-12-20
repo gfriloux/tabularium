@@ -731,6 +731,20 @@ in {
     grep -Fxq 'containers: 2 images, 0 scanned, 2 not scanned' stdout
   '';
 
+  # No image read (--no-images, every image failed): the figure is unknown, never 0.
+  urgent_no_image_scanned = mkUrgent "urgent-no-image-scanned" ''
+    image_scan
+    f=$(echo $st/cve/skitarii/*.json)
+    jq -c '.predicate.states.deployed.images |= map(.status = "not scanned" | .reason = "skipped" | .cves = null)' $f >$f.new
+    mv $f.new $f
+    run urgent
+    grep -Eq '^skitarii +0 +0 +\? +0 +2026-11-08 10:27 \[3 images not scanned\]$' stdout
+    TABULARIUM_NOW=20261109T120100Z run urgent skitarii
+    grep -Fxq 'severe, no image fix: ? (no image scanned)' stdout
+    tabularium status skitarii >detail
+    grep -Fxq '  severe, no image fix: ?' detail
+  '';
+
   urgent_no_fix_exposure_unknown = mkUrgent "urgent-no-fix-exposure-unknown" ''
     image_scan
     f=$(echo $st/cve/skitarii/*.json)

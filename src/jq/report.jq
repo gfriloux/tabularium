@@ -21,14 +21,19 @@ def comparison_lines($states; $comparisons; $detail):
     if .status == "unavailable" then "\($label): unavailable (\(.why | clean))"
     else "\($label): fixed \([.fixed[] | length] | add) (solid \(.fixed.solid | length), triage \(.fixed.triage | length), patch \(.fixed.patch | length)), new \(.new.solid + .new.triage | length), remaining \(.remaining.solid + .remaining.triage | length), kernel \(.kernel.from) → \(.kernel.to)"
       + (if .status == "degraded"
-         then " [degraded: \((.missingSources | map(clean)) + [(.images // {}) | to_entries[] | select(.value.status == "partial") | "image \(.key | clean)"] | join(", "))]"
+         then " [degraded: \((.missingSources | map(clean)) + [(.images // {}) | to_entries[] | select(.value.status == "partial") | "image \(.key | clean)"]
+                             + (.unpinned | map("image \(clean) not pinned")) | join(", "))]"
          else "" end)
     end;
   [["deploy", "deployed", "main"], ["update", "main", "update"]][]
   | . as [$c, $from, $to]
   | select($comparisons[$c])
   | $comparisons[$c]
-    + {why: ([$from, $to] | map(select($states[.].status != "scanned") | "\(.): \($states[.].reason)") | join(", "))}
+    + {why: ([$from, $to] | map(select($states[.].status != "scanned") | "\(.): \($states[.].reason)") | join(", ")),
+       # Scanned images named by a tag only, on either side of a comparison of images (cve.jq).
+       unpinned: (if $comparisons[$c].images == null then []
+                  else [$states[$from, $to].images | arrays[] | select(type == "object" and .status == "scanned"
+                        and .pinned == false) | .name | strings] | unique end)}
   | line("\($from) → \($to)"),
     (select(.status != "unavailable")
       | (.images | select(. != null and . != {}) | image_lines),

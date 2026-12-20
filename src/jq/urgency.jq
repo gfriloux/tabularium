@@ -222,8 +222,13 @@ def scan_cell:
     + (if (.scanAgeDays // 0) > 7 then " [\(.scanAgeDays) d old]" else "" end) end;
 def severe_cell:
   if urgent_cell == "?" or (.exposure // "unknown") == "unknown" then "?" else "\(.severeNotExposed | length)" end;
+# Images declared and none read (--no-images, every image failed): no figure, never 0.
+def no_image_scanned:
+  (.images | type) == "object" and (.images.declared | type) == "number" and .images.declared > 0
+  and .images.scanned == 0;
 def no_fix_cell:
-  if urgent_cell == "?" or .severeNoImageFix == null or (.exposure // "unknown") == "unknown" then "?"
+  if urgent_cell == "?" or .severeNoImageFix == null or (.exposure // "unknown") == "unknown"
+     or no_image_scanned then "?"
   else "\(.severeNoImageFix | length)" end;
 # Images of the deployed state not scanned; `images` is an object, or the count of an older export.
 def images_marker:
