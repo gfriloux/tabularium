@@ -6,6 +6,8 @@
     deduced = [];
     corrections = [];
     images = 0;
+    containers = [];
+    platform = "x86_64-linux";
   });
   fakeNix = pkgs.writeShellScriptBin "nix" ''
     # The flake reference (first argument with a '#') and whether an input is overridden.

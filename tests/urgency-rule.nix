@@ -807,6 +807,47 @@ in {
       and (.hosts.e.exposureEntries | length) == 1
     '';
 
+  # A container entry has no package nor closure: it is still complete.
+  rule_container_entry_complete =
+    rule "rule-container-entry-complete"
+    {
+      h = exposedHost (expo [
+        {
+          name = "web";
+          kind = "container";
+          exposed = true;
+          origin = "deduced";
+          reason = null;
+        }
+      ]) (entry "CVE-2026-10" "zlib" "9.8");
+    }
+    noKev
+    ''
+      .hosts.h.exposure == "known"
+      and .hosts.h.exposureEntries == [{name: "web", package: null, exposed: true, origin: "deduced", reason: null, kind: "container"}]
+    '';
+
+  rule_service_without_closure_still_incomplete =
+    rule "rule-service-without-closure-still-incomplete"
+    {
+      h = exposedHost (expo [
+        {
+          name = "web";
+          kind = "container";
+          exposed = true;
+          origin = "deduced";
+          reason = null;
+        }
+        {
+          name = "x";
+          exposed = true;
+          package = "x";
+        }
+      ]) (entry "CVE-2026-10" "zlib" "9.8");
+    }
+    noKev
+    ''.hosts.h.exposure == "unknown"'';
+
   # A root whose store name is not the package name: a CVE on that name is on the service.
   rule_exposed_root_name =
     rule "rule-exposed-root-name"

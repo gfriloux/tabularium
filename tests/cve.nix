@@ -36,9 +36,10 @@
       # patched <basename> <cve> <package>: a log line of vulnxscan's patch detection.
       patched() { echo "INFO     $2 for '$3' is patched with: ['/nix/store/x-$2.patch']" >>$FAKE_VULNX/$1.log; }
       important() { echo "$2" >$FAKE_NIX_IMPORTANT/$1.json; }
-      # exposure <basename> <deduced JSON list> [corrections JSON list] [images]: what exposure.nix returns.
+      # exposure <basename> <deduced JSON list> [corrections JSON list] [images] [containers JSON list]: what exposure.nix returns.
       exposure() {
-        printf '{"deduced":%s,"corrections":%s,"images":%s}' "$2" "''${3:-[]}" "''${4:-0}" >$FAKE_NIX_EXPOSURE/$1.json
+        printf '{"deduced":%s,"corrections":%s,"images":%s,"containers":%s,"platform":"x86_64-linux"}' \
+          "$2" "''${3:-[]}" "''${4:-0}" "''${5:-[]}" >$FAKE_NIX_EXPOSURE/$1.json
       }
       # closure <basename> <paths…>: what `nix path-info -r` prints for that path.
       closure() {
@@ -289,6 +290,17 @@ in {
         and (.entries[0] | .origin == "deduced" and .exposed == true and (has("outputs") | not))
     ' $export_file
     grep -qE '^  openssh +exposed +deduced$' stdout
+  '';
+
+  cve_container_entries = mkCve "cve-container-entries" ''
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    exposure ${D} '[]' '[]' 1 '[{"name":"web","image":"example.org/web:1.0","built":true}]'
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.deployed.exposure.entries
+      == [{name: "web", kind: "container", exposed: true, origin: "deduced", reason: null}]' $export_file
+    grep -qE '^  web +exposed +deduced +container$' stdout
   '';
 
   # Corrections come from main, for every state.

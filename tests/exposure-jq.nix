@@ -20,7 +20,10 @@
     version = "1";
     outputs = ["/nix/store/${h}-${name}-1"];
   };
-  entries = deduced: corrections: {inherit deduced corrections;};
+  entries = deduced: corrections: {
+    inherit deduced corrections;
+    containers = [];
+  };
 in {
   store_name_plain = check "store-name-plain" "/nix/store/${h}-openssl-3.5.9" ''store_name == {name: "openssl", version: "3.5.9"}'';
   store_name_output = check "store-name-output" "/nix/store/${h}-openssl-3.5.9-bin" ''store_name == {name: "openssl", version: "3.5.9"}'';
@@ -30,7 +33,7 @@ in {
   store_name_system = check "store-name-system" "/nix/store/${h}-nixos-system-skitarii-26.11.20261020.02c087f" ''store_name == {name: "nixos-system-skitarii", version: "26.11.20261020.02c087f"}'';
 
   entries_deduced = check "entries-deduced" (entries [(entry "openssh")] []) ''
-    exposure_entries(.deduced; .corrections)
+    exposure_entries(.deduced; .corrections; [])
     == [{name: "openssh", package: "openssh", version: "1", outputs: ["/nix/store/${h}-openssh-1"],
          exposed: true, origin: "deduced", reason: null}]
   '';
@@ -46,7 +49,7 @@ in {
         reason = "r";
       }
     ]) ''
-      exposure_entries(.deduced; .corrections)
+      exposure_entries(.deduced; .corrections; [])
       == [{name: "openssh", package: "openssh", version: "1", outputs: ["/nix/store/${h}-openssh-1"],
            exposed: false, origin: "declared", reason: "r"}]
     '';
@@ -60,7 +63,7 @@ in {
           reason = "r";
         })
     ]) ''
-      exposure_entries(.deduced; .corrections) | map(.name) == ["openssh", "pg"]
+      exposure_entries(.deduced; .corrections; []) | map(.name) == ["openssh", "pg"]
       and (.[1] == {name: "pg", package: "postgresql", version: "1", outputs: ["/nix/store/${h}-pg-1"],
                     exposed: true, origin: "declared", reason: "r"})
     '';
@@ -74,11 +77,100 @@ in {
       exposed = true;
       reason = "r";
     }
-  ]) ''exposure_entries(.deduced; .corrections) == []'';
+  ]) ''exposure_entries(.deduced; .corrections; []) == []'';
 
   entries_no_corrections = check "entries-no-corrections" (entries [(entry "openssh")] null) ''
-    exposure_entries(.deduced; .corrections) | map([.name, .origin]) == [["openssh", "deduced"]]
+    exposure_entries(.deduced; .corrections; []) | map([.name, .origin]) == [["openssh", "deduced"]]
   '';
+
+  containers_exposed_by_default =
+    check "containers-exposed-by-default" {
+      deduced = [];
+      corrections = [];
+      containers = [
+        {
+          name = "web";
+          image = "x";
+          built = false;
+        }
+      ];
+    } ''
+      exposure_entries(.deduced; .corrections; .containers)
+      == [{name: "web", kind: "container", exposed: true, origin: "deduced", reason: null}]
+    '';
+
+  container_corrected =
+    check "container-corrected" {
+      deduced = [];
+      corrections = [
+        {
+          name = "web";
+          exposed = false;
+          reason = "internal";
+          package = null;
+          version = null;
+          outputs = [];
+        }
+      ];
+      containers = [
+        {
+          name = "web";
+          image = "x";
+          built = false;
+        }
+      ];
+    } ''
+      exposure_entries(.deduced; .corrections; .containers)
+      == [{name: "web", kind: "container", exposed: false, origin: "declared", reason: "internal"}]
+    '';
+
+  service_and_container_same_name =
+    check "service-and-container-same-name" {
+      deduced = [(entry "web")];
+      corrections = [
+        {
+          name = "web";
+          exposed = false;
+          reason = "internal";
+          package = null;
+          version = null;
+          outputs = [];
+        }
+      ];
+      containers = [
+        {
+          name = "web";
+          image = "x";
+          built = false;
+        }
+      ];
+    } ''
+      exposure_entries(.deduced; .corrections; .containers) as $e
+      | ($e | length) == 2 and all($e[]; .exposed == false and .origin == "declared")
+        and ($e | map(.kind // "")) == ["", "container"]
+    '';
+
+  lines_kind_column =
+    check "lines-kind-column" {
+      entries = [
+        {
+          name = "web";
+          package = "web";
+          exposed = true;
+          origin = "deduced";
+          reason = null;
+        }
+        {
+          name = "web";
+          kind = "container";
+          exposed = true;
+          origin = "deduced";
+          reason = null;
+        }
+      ];
+    } ''
+      [exposure_lines] == ["exposure:", "  web  exposed  deduced", "  web  exposed  deduced  container"]
+    '';
 
   exposure_lines =
     check "exposure-lines" {

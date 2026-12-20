@@ -29,17 +29,20 @@ def exposed_map:
                (.; .[$p] = ((.[$p] // []) + [$e.name] | unique)))
   else null end;
 # Is an exposure object incomplete: an entry that is not an object with a string name and a boolean
-# exposed, or an exposed entry without a string package or whose closure is not an array (its
-# dependencies are unknown)?
+# exposed, or an exposed service entry without a string package or whose closure is not an array (its
+# dependencies are unknown; a container has neither)?
 def exposure_incomplete:
   type == "object" and (.entries | type) == "array"
   and any(.entries[]; type != "object" or (.name | type) != "string" or (.exposed | type) != "boolean"
-                      or (.exposed and ((.package | type) != "string" or (.closure | type) != "array")));
+                      or (.exposed and .kind != "container"
+                          and ((.package | type) != "string" or (.closure | type) != "array")));
 # The usable entries of an exposure object, reduced to what the site shows; null when unusable.
 def exposure_entries:
   if type == "object" and (.entries | type) == "array" then
-    [.entries[] | select(type == "object" and (.name | type) == "string" and (.package | type) == "string")
-     | {name, package, exposed, origin, reason}]
+    [.entries[] | select(type == "object" and (.name | type) == "string"
+                         and ((.package | type) == "string" or .kind == "container"))
+     | {name, package: (if .kind == "container" then null else .package end), exposed, origin, reason,
+        kind: (if .kind == "container" then "container" else null end)}]
   else null end;
 # Why an entry is urgent: "severity" (on an exposed package when $map is not null), "KEV", both or none (a kernel entry: KEV only).
 def reasons($set; $map): [
