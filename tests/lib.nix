@@ -139,6 +139,58 @@
     cp "$b.csv" "$3"
     [ ! -f "$b.log" ] || cat "$b.log" >&2
   '';
+  # syft and grype run under `env -i` (TMPDIR kept, FAKE_* not): fixtures are in fixed places.
+  # Both exit 97 on what tabularium must never pass: an update check, a caller's credential.
+  fakeImageEnv = ''
+    if env | grep -qE '^(SYFT|GRYPE)_REGISTRY_'; then echo "fake $0: caller credential" >&2; exit 97; fi
+  '';
+  # syft registry:<image> -o cyclonedx-json=<f> [-o syft-json=<g>]: serves $TMPDIR/syft/<key>.cdx.json
+  # (and <key>.syft.json, else {}), <key> being the image with [^A-Za-z0-9._-] as _; logs the call.
+  fakeSyft = pkgs.writeShellScriptBin "syft" ''
+    ${fakeImageEnv}
+    [ "''${SYFT_CHECK_FOR_APP_UPDATE:-}" = false ] || { echo "fake syft: update check on" >&2; exit 97; }
+    echo "$*" >>"$TMPDIR/syft.log"
+    image="" cdx="" sj=""
+    for a in "$@"; do
+      case "$a" in
+        registry:*) image=''${a#registry:} ;;
+        cyclonedx-json=*) cdx=''${a#cyclonedx-json=} ;;
+        syft-json=*) sj=''${a#syft-json=} ;;
+      esac
+    done
+    key=$(printf '%s' "$image" | tr -c 'A-Za-z0-9._-' '_')
+    f=$TMPDIR/syft/$key
+    [ -f "$f.cdx.json" ] || { echo "fake syft: no fixture for $image" >&2; exit 1; }
+    cp "$f.cdx.json" "$cdx"
+    if [ -n "$sj" ]; then
+      if [ -f "$f.syft.json" ]; then cp "$f.syft.json" "$sj"; else echo '{}' >"$sj"; fi
+    fi
+  '';
+  # grype db update: logs "db update", fails when $TMPDIR/grype-db-fail exists.
+  # grype sbom:<inventory> -o json: serves $TMPDIR/grype/<metadata.component.name of the inventory>.json.
+  fakeGrype = pkgs.writeShellScriptBin "grype" ''
+    ${fakeImageEnv}
+    [ "''${GRYPE_CHECK_FOR_APP_UPDATE:-}" = false ] || { echo "fake grype: update check on" >&2; exit 97; }
+    case "''${GRYPE_DB_CACHE_DIR:-}" in
+      "$TMPDIR"/store/*) ;;
+      *) echo "fake grype: database outside the store" >&2; exit 97 ;;
+    esac
+    if [ "$1 $2" = "db update" ]; then
+      echo "db update" >>"$TMPDIR/grype.log"
+      [ ! -e "$TMPDIR/grype-db-fail" ] || { echo "fake grype: database download failed" >&2; exit 1; }
+      exit 0
+    fi
+    [ "''${GRYPE_DB_AUTO_UPDATE:-}" = false ] || { echo "fake grype: scan would update the database" >&2; exit 97; }
+    echo "$*" >>"$TMPDIR/grype.log"
+    inventory=""
+    for a in "$@"; do
+      case "$a" in sbom:*) inventory=''${a#sbom:} ;; esac
+    done
+    name=$(${pkgs.jq}/bin/jq -r '.metadata.component.name' "$inventory")
+    f=$TMPDIR/grype/$name.json
+    [ -f "$f" ] || { echo "fake grype: no fixture for $name" >&2; exit 1; }
+    cat "$f"
+  '';
   # CISA KEV answered from $FAKE_KEV; GitHub API answered from files: $FAKE_GH/<path after https://api.github.com/>.
   fakeCurl = pkgs.writeShellScriptBin "curl" ''
     url=''${!#}
@@ -155,7 +207,7 @@
   '';
   tabularium = pkgs.writeShellApplication {
     name = "tabularium";
-    runtimeInputs = with pkgs; [git jq coreutils findutils gnugrep gnused miller fakeNix fakeCurl fakeVulnxscan];
+    runtimeInputs = with pkgs; [git jq coreutils findutils gnugrep gnused miller fakeNix fakeCurl fakeVulnxscan fakeSyft fakeGrype];
     runtimeEnv = {
       TABULARIUM_SBOM_NIX = "/fake/sbom.nix";
       TABULARIUM_BOMBON = "/fake/bombon";

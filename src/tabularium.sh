@@ -7,7 +7,7 @@ usage: tabularium record <host> [--allow-dirty] [--no-sbom] -- <command...>
        tabularium last <host>
        tabularium freshness
        tabularium sbom <host> [--build]
-       tabularium cve <host> [--no-build] [--osv]
+       tabularium cve <host> [--no-build] [--osv] [--no-images]
        tabularium status [<host>]
        tabularium urgent [<host>]
        tabularium web [--out <dir>]
@@ -476,6 +476,154 @@ cve_exposure() {
   rm -rf "$dir"
 }
 
+# Container images of a state ($TABULARIUM_CONTAINERS_FILE): syft inventories each one from
+# its registry, grype matches the inventory. Prints the images array, or null when the
+# containers are unknown; the date of grype's database goes to $TABULARIUM_IMAGES_DB_FILE
+# (null when no grype result is used). A failing image never fails the state: the end
+# of the tool's stderr goes to stderr, never to the export.
+cve_images() {
+  # grype reads its whole database (GBs) at each start: scans run side by side.
+  local IMAGES_JOBS=4
+  local state=$1 cache_dir dir platform n i j cname image digest pinned built cache tmp key result f line db=null running=0
+  cache_dir=${TABULARIUM_STORE:-$HOME/.tabularium}/.images
+  echo null >"$TABULARIUM_IMAGES_DB_FILE"
+  if jq -e '. == null' "$TABULARIUM_CONTAINERS_FILE" >/dev/null; then
+    echo null
+    return
+  fi
+  dir=$(mktemp -d)
+  platform=$(jq -r -L "$TABULARIUM_JQ" 'include "images"; .platform | oci_platform // empty' "$TABULARIUM_CONTAINERS_FILE")
+  local platform_args=()
+  [ -z "$platform" ] || platform_args=(--platform "$platform")
+  n=$(jq '.containers | length' "$TABULARIUM_CONTAINERS_FILE")
+
+  # Pass 1, one syft at a time (it talks to registries): each container ends with
+  # <i>.result.json (known without grype) or <i>.inv (the inventory to match). Files are
+  # named by index or digest: a container name never builds a path.
+  for ((i = 0; i < n; i++)); do
+    jq -c -L "$TABULARIUM_JQ" --argjson i "$i" '
+      include "images";
+      .containers[$i] | {name, image, built: (.built == true)}
+      + (if (.image | type) == "string" then .image | image_ref else {digest: null, pinned: false} end)' \
+      "$TABULARIUM_CONTAINERS_FILE" >"$dir/$i.container.json"
+    image=$(jq -r '.image // ""' "$dir/$i.container.json")
+    digest=$(jq -r '.digest // ""' "$dir/$i.container.json")
+    pinned=$(jq -r '.pinned' "$dir/$i.container.json")
+    built=$(jq -r '.built' "$dir/$i.container.json")
+    if [ "$TABULARIUM_IMAGES" != true ]; then
+      echo '{"status":"not scanned","reason":"skipped","cves":null}' >"$dir/$i.result.json"
+    elif [ "$built" = true ] || [ -z "$image" ]; then
+      echo '{"status":"not scanned","reason":"built by Nix","cves":null}' >"$dir/$i.result.json"
+    elif [ -n "$digest" ] && [ -f "$TABULARIUM_IMAGES_RUN/${digest#sha256:}.json" ]; then
+      cp "$TABULARIUM_IMAGES_RUN/${digest#sha256:}.json" "$dir/$i.result.json"
+    elif [ "$pinned" = true ]; then
+      # A digest always names the same image: its inventory is read once, for the whole store.
+      cache=$cache_dir/${digest#sha256:}.cdx.json
+      if [ ! -f "$cache" ]; then
+        mkdir -p "$cache_dir"
+        tmp=$(mktemp "$cache_dir/.new.XXXXXX")
+        if env -i -C "$dir" "${TABULARIUM_IMAGES_ENV[@]}" syft "registry:$image" "${platform_args[@]}" -q \
+          -o "cyclonedx-json=$tmp" </dev/null >/dev/null 2>"$dir/$i.err"; then
+          # Another run may have written it meanwhile: same digest, same content.
+          ln "$tmp" "$cache" 2>/dev/null || true
+        fi
+        rm -f "$tmp"
+      fi
+      if [ -f "$cache" ]; then
+        printf '%s\n' "$cache" >"$dir/$i.inv"
+      else
+        echo '{"status":"not scanned","reason":"registry unreadable","cves":null}' >"$dir/$i.result.json"
+      fi
+    else
+      # A tag may name another image tomorrow: never cached; the digest is today's.
+      if env -i -C "$dir" "${TABULARIUM_IMAGES_ENV[@]}" syft "registry:$image" "${platform_args[@]}" -q \
+        -o "cyclonedx-json=$dir/$i.cdx.json" -o "syft-json=$dir/$i.syft.json" </dev/null >/dev/null 2>"$dir/$i.err"; then
+        digest=$(jq -r '.source.metadata.manifestDigest? | strings | select(test("\\Asha256:[0-9a-f]{64}\\z"))' "$dir/$i.syft.json" 2>/dev/null) || digest=""
+        jq -c --arg d "$digest" '.digest = (if $d == "" then null else $d end)' "$dir/$i.container.json" >"$dir/$i.container.new"
+        mv "$dir/$i.container.new" "$dir/$i.container.json"
+        if [ -n "$digest" ] && [ -f "$TABULARIUM_IMAGES_RUN/${digest#sha256:}.json" ]; then
+          cp "$TABULARIUM_IMAGES_RUN/${digest#sha256:}.json" "$dir/$i.result.json"
+        else
+          printf '%s\n' "$dir/$i.cdx.json" >"$dir/$i.inv"
+        fi
+      else
+        echo '{"status":"not scanned","reason":"registry unreadable","cves":null}' >"$dir/$i.result.json"
+      fi
+    fi
+  done
+
+  # Pass 2: one grype per distinct inventory (by digest; an unpinned image without one is
+  # its own), at most IMAGES_JOBS at a time; <i>.job names the container whose scan it uses.
+  local -A job_of=()
+  local jobs=()
+  for ((i = 0; i < n; i++)); do
+    [ -f "$dir/$i.inv" ] || continue
+    digest=$(jq -r '.digest // ""' "$dir/$i.container.json")
+    key=${digest:-index $i}
+    if [ -z "${job_of[$key]:-}" ]; then
+      job_of[$key]=$i
+      jobs+=("$i")
+    fi
+    printf '%s\n' "${job_of[$key]}" >"$dir/$i.job"
+  done
+  if [ "${#jobs[@]}" -gt 0 ]; then
+    # One download of the database, not one per job. Not fatal: grype works with the
+    # database it has; without any, the scans fail as "scan failed".
+    if ! env -i -C "$dir" "${TABULARIUM_IMAGES_ENV[@]}" grype db update -q </dev/null >/dev/null 2>"$dir/db.err"; then
+      tail -n 20 "$dir/db.err" | while IFS= read -r f; do printf '%s: grype db update: %s\n' "$state" "$f"; done >&2
+    fi
+    for j in "${jobs[@]}"; do
+      if [ "$running" -ge "$IMAGES_JOBS" ]; then
+        wait -n
+        running=$((running - 1))
+      fi
+      (
+        code=0
+        env -i -C "$dir" "${TABULARIUM_IMAGES_ENV[@]}" GRYPE_DB_AUTO_UPDATE=false grype "sbom:$(cat "$dir/$j.inv")" -q -o json \
+          </dev/null >"$dir/$j.grype.json" 2>"$dir/$j.grype.err" || code=$?
+        echo "$code" >"$dir/$j.grype.code"
+      ) &
+      running=$((running + 1))
+    done
+    wait
+    for j in "${jobs[@]}"; do
+      if [ "$(cat "$dir/$j.grype.code")" != 0 ] ||
+        ! jq -c -L "$TABULARIUM_JQ" 'include "images"; {status: "scanned", cves: grype_cves, db: grype_db}' \
+          "$dir/$j.grype.json" >"$dir/$j.result.json" 2>>"$dir/$j.grype.err"; then
+        echo '{"status":"not scanned","reason":"scan failed","cves":null}' >"$dir/$j.result.json"
+      fi
+    done
+  fi
+
+  # Pass 3, in container order: stderr tails, run results, entries.
+  : >"$dir/entries"
+  for ((i = 0; i < n; i++)); do
+    result=$dir/$i.result.json
+    [ ! -f "$dir/$i.job" ] || result=$dir/$(cat "$dir/$i.job").result.json
+    cname=$(jq -r '.name' "$dir/$i.container.json")
+    if jq -e '.status != "scanned"' "$result" >/dev/null; then
+      for f in "$dir/$i.err" "$dir/$i.grype.err"; do
+        [ -s "$f" ] || continue
+        tail -n 20 "$f" | while IFS= read -r line; do printf '%s: %s: %s\n' "$state" "$cname" "$line"; done >&2
+      done
+    fi
+    # Each digest is scanned once per run, whatever container or state names it.
+    digest=$(jq -r '.digest // ""' "$dir/$i.container.json")
+    if [ -n "$digest" ] && [ ! -f "$TABULARIUM_IMAGES_RUN/${digest#sha256:}.json" ] &&
+      jq -e '.reason != "built by Nix" and .reason != "skipped"' "$result" >/dev/null; then
+      cp "$result" "$TABULARIUM_IMAGES_RUN/${digest#sha256:}.json"
+    fi
+    db=$(jq -c --argjson db "$db" '.db // $db' "$result")
+    jq -c --slurpfile r "$result" '
+      {name, image, digest, pinned, status: $r[0].status}
+      + (if $r[0].status == "scanned" then {} else {reason: $r[0].reason} end)
+      + {cves: $r[0].cves}' "$dir/$i.container.json" >>"$dir/entries"
+  done
+  printf '%s\n' "$db" >"$TABULARIUM_IMAGES_DB_FILE"
+  jq -sc 'sort_by(.name)' "$dir/entries"
+  rm -rf "$dir"
+}
+
 # One state of a host, scanned: <toplevel> is a store path or an installable to
 # realise, <config> the installable of its NixOS system (or "" when unknown).
 # $TABULARIUM_OSV=true lets vulnxscan send the component list to api.osv.dev.
@@ -509,6 +657,7 @@ cve_state() {
   echo null >"$dir/exposure.json"
   echo null >"$dir/containers.json"
   TABULARIUM_CONTAINERS_FILE=$dir/containers.json
+  TABULARIUM_IMAGES_DB_FILE=$dir/images-db.json
   : >"$dir/exposure-warnings"
   if [ -n "$config" ]; then
     cve_exposure "$path" "$config" "$@" >"$dir/exposure.json" 3>"$dir/exposure-warnings"
@@ -527,6 +676,7 @@ cve_state() {
     jq -nc --arg p "$path" --arg r "vulnxscan exited $code" '{status: "failed", toplevel: $p, reason: $r}'
     return
   fi
+  cve_images "$name" >"$dir/images.json"
   # A failing scanner only shows as a WARNING (or worse) line in vulnxscan's log.
   grep -E '^(WARNING|ERROR|CRITICAL)' "$dir/log" | jq -Rn '[inputs]' >"$dir/warnings.json" || echo '[]' >"$dir/warnings.json"
   # vulnxscan drops CVEs that a nixpkgs patch file names; its log is where they show.
@@ -536,7 +686,8 @@ cve_state() {
   if ! state=$({ mlr --icsv --ojson cat "$dir/vulns.csv" && echo; } | jq -sc 'add // []' | jq -c \
     --arg p "$path" --argjson important "$important" --slurpfile patched "$dir/patched.json" \
     --slurpfile warnings "$dir/warnings.json" --argjson all "$all" \
-    --slurpfile exposure "$dir/exposure.json" --rawfile exposure_warnings "$dir/exposure-warnings" '
+    --slurpfile exposure "$dir/exposure.json" --rawfile exposure_warnings "$dir/exposure-warnings" \
+    --slurpfile images "$dir/images.json" --slurpfile images_db "$dir/images-db.json" '
     [.[] | {id: .vuln_id, package: (.package | tostring), version: (.version_local | tostring),
             severity: (.severity | tostring),
             sources: [("grype", "osv", "vulnix") as $s | select(.[$s] | tostring == "1") | $s]}]
@@ -544,8 +695,12 @@ cve_state() {
     | {status: "scanned", toplevel: $p,
        sources: [$all[] | . as $s | select($warnings[0] | map(ascii_downcase | contains($s)) | any | not)],
        warnings: ($warnings[0] | map(select(. as $w | $all | map(. as $s | $w | ascii_downcase | contains($s)) | any | not)))
-                 + ($exposure_warnings | split("\n") | map(select(. != ""))),
-       cves: $cves, patched: $patched[0], important: $important, exposure: $exposure[0]}'); then
+                 + ($exposure_warnings | split("\n") | map(select(. != "")))
+                 # A tag may name another image on the host than the one scanned.
+                 + [$images[0] // [] | .[] | select(.status == "scanned" and .pinned == false)
+                    | "image \(.name): not pinned by digest"],
+       cves: $cves, patched: $patched[0], important: $important, exposure: $exposure[0],
+       images: $images[0], imagesDb: $images_db[0]}'); then
     state=$(jq -nc --arg p "$path" '{status: "failed", toplevel: $p, reason: "unreadable vulnxscan report"}')
   fi
   rm -rf "$dir"
@@ -571,10 +726,12 @@ cve() {
   shift
   # OSV is off by default: it would receive the host's component list.
   TABULARIUM_OSV=false
+  TABULARIUM_IMAGES=true
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --no-build) no_build=true ;;
       --osv) TABULARIUM_OSV=true ;;
+      --no-images) TABULARIUM_IMAGES=false ;;
       *) usage ;;
     esac
     shift
@@ -602,6 +759,23 @@ cve() {
   local work
   work=$(mktemp -d)
   TABULARIUM_CORRECTIONS_FILE=$work/corrections.json
+  # Image scans of this run, by digest, shared by the three states.
+  TABULARIUM_IMAGES_RUN=$work/images
+  mkdir -p "$TABULARIUM_IMAGES_RUN" "$work/syft" "$work/docker" "$work/home" "$work/runtime"
+  # syft and grype run under `env -i` with this environment only: no credential of the caller
+  # (SYFT_REGISTRY_*, GRYPE_REGISTRY_*), no configuration file of its home (~/.syft.yaml,
+  # ~/.docker), an empty Docker configuration (without one, the registry client falls back on
+  # podman's auth files), and no check for their own update.
+  echo '{}' >"$work/docker/config.json"
+  TABULARIUM_IMAGES_ENV=("PATH=$PATH" "HOME=$work/home" "TMPDIR=${TMPDIR:-/tmp}"
+    SYFT_CHECK_FOR_APP_UPDATE=false GRYPE_CHECK_FOR_APP_UPDATE=false
+    "GRYPE_DB_CACHE_DIR=${TABULARIUM_STORE:-$HOME/.tabularium}/.grype"
+    "SYFT_CACHE_DIR=$work/syft" "DOCKER_CONFIG=$work/docker"
+    "REGISTRY_AUTH_FILE=$work/docker/auth.json" "XDG_RUNTIME_DIR=$work/runtime")
+  local v
+  for v in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy SSL_CERT_FILE NIX_SSL_CERT_FILE; do
+    [ -z "${!v+x}" ] || TABULARIUM_IMAGES_ENV+=("$v=${!v}")
+  done
   TABULARIUM_CORRECTIONS_COMMIT=$main
   TABULARIUM_CORRECTIONS_UNREADABLE=false
   if ! nix eval --json --impure "git+file://$PWD?rev=$main#$attr" \

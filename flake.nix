@@ -41,7 +41,7 @@
     };
     tabularium = pkgs.writeShellApplication {
       name = "tabularium";
-      runtimeInputs = with pkgs; [git jq nix coreutils findutils gnugrep gnused curl miller sbomnix.packages.${system}.default tabulariumWeb];
+      runtimeInputs = with pkgs; [git jq nix coreutils findutils gnugrep gnused curl miller syft grype sbomnix.packages.${system}.default tabulariumWeb];
       runtimeEnv = {
         TABULARIUM_SBOM_NIX = "${./src/sbom.nix}";
         TABULARIUM_BOMBON = "${bombonPatched}";
