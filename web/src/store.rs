@@ -315,7 +315,27 @@ fn state(v: &Value) -> State {
         reason: str_of(v, "reason"),
         toplevel: str_of(v, "toplevel"),
         cves: cves(v.get("cves")),
+        images: v
+            .get("images")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(image_scan).collect()),
     }
+}
+
+fn image_scan(v: &Value) -> Option<ImageScan> {
+    let scanned = str_of(v, "status").as_deref() == Some("scanned");
+    Some(ImageScan {
+        name: str_of(v, "name")?,
+        image: str_of(v, "image"),
+        pinned: v.get("pinned").and_then(Value::as_bool).unwrap_or(false),
+        scanned,
+        reason: str_of(v, "reason"),
+        cves: v
+            .get("cves")
+            .and_then(Value::as_array)
+            .filter(|_| scanned)
+            .map(|a| a.iter().filter_map(cve).count()),
+    })
 }
 
 fn cves(v: Option<&Value>) -> Vec<Cve> {
@@ -454,20 +474,41 @@ fn host_urgency(v: &Value) -> HostUrgency {
             .get("exposureEntries")
             .and_then(Value::as_array)
             .map(|a| a.iter().filter_map(exposure_entry).collect()),
-        images: images_not_scanned(v.get("images")),
+        severe_no_image_fix: v
+            .get("severeNoImageFix")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(urgent_entry).collect()),
+        images: images(v.get("images")),
     }
 }
 
-/// Images of the deployed state not scanned: the count of an older export, or
-/// `declared - scanned` of `{declared, scanned, …}`.
-fn images_not_scanned(v: Option<&Value>) -> Option<u64> {
+/// The count of an older export (none of them scanned), or `{declared, scanned, …}`.
+fn images(v: Option<&Value>) -> Option<Images> {
     let v = v?;
     if let Some(n) = v.as_u64() {
-        return Some(n);
+        return Some(Images {
+            declared: n,
+            scanned: 0,
+            not_scanned: Vec::new(),
+            main_not_scanned: Vec::new(),
+        });
     }
-    let declared = v.get("declared").and_then(Value::as_u64)?;
-    let scanned = v.get("scanned").and_then(Value::as_u64)?;
-    declared.checked_sub(scanned)
+    let pairs = |key: &str| -> Vec<(String, String)> {
+        v.get(key)
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|e| Some((str_of(e, "name")?, str_of(e, "reason").unwrap_or_default())))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    Some(Images {
+        declared: v.get("declared").and_then(Value::as_u64)?,
+        scanned: v.get("scanned").and_then(Value::as_u64)?,
+        not_scanned: pairs("notScanned"),
+        main_not_scanned: pairs("mainNotScanned"),
+    })
 }
 
 fn urgent_entry(v: &Value) -> Option<UrgentEntry> {
@@ -481,6 +522,9 @@ fn urgent_entry(v: &Value) -> Option<UrgentEntry> {
         action: str_of(v, "action"),
         reasons: strings(v.get("reasons")),
         via: strings(v.get("via")),
+        image: str_of(v, "image"),
+        fix: str_of(v, "fix"),
+        fix_unknown: v.get("fixUnknown").and_then(Value::as_bool) == Some(true),
     })
 }
 
@@ -489,6 +533,7 @@ fn exposure_entry(v: &Value) -> Option<ExposureEntry> {
         name: str_of(v, "name")?,
         package: str_of(v, "package"),
         exposed: v.get("exposed").and_then(Value::as_bool).unwrap_or(false),
+        container: str_of(v, "kind").as_deref() == Some("container"),
         origin: str_of(v, "origin").unwrap_or_default(),
         reason: str_of(v, "reason"),
     })

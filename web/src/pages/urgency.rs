@@ -23,7 +23,21 @@ const EXPLOITED_HEAD: [(&str, bool); 5] = [
     ("why", false),
 ];
 
-const EXPOSURE_HEAD: [(&str, bool); 3] = [("name", false), ("exposure", false), ("why", false)];
+const NO_FIX_HEAD: [(&str, bool); 6] = [
+    ("severity", true),
+    ("CVE", false),
+    ("container", false),
+    ("package", false),
+    ("version", false),
+    ("fix", false),
+];
+
+const EXPOSURE_HEAD: [(&str, bool); 4] = [
+    ("name", false),
+    ("exposure", false),
+    ("why", false),
+    ("kind", false),
+];
 
 fn p(text: &str) -> String {
     format!("<p>{}</p>", esc(text))
@@ -76,7 +90,7 @@ fn rows(
             let mut cells = vec![
                 severity_html(e.severity),
                 cve_link(&e.id),
-                esc(&e.package),
+                esc(&entry_package(e)),
                 esc(&e.version),
             ];
             if with_action {
@@ -86,6 +100,77 @@ fn rows(
             cells
         })
         .collect()
+}
+
+/// `<container>: <package>` for an entry that comes from an image, as `entry_text` in `urgent-report.jq`.
+fn entry_package(e: &UrgentEntry) -> String {
+    match &e.image {
+        Some(i) => format!("{i}: {}", e.package),
+        None => e.package.clone(),
+    }
+}
+
+fn fix_text(e: &UrgentEntry) -> &'static str {
+    if e.fix_unknown {
+        "fix unknown"
+    } else if e.fix.as_deref() == Some("fixed") {
+        "fix upstream"
+    } else {
+        "no fix known"
+    }
+}
+
+/// The `severe, no image fix` list, or the sentence saying why its figure is `?`.
+fn no_image_fix(repo: &Repo, host: &Host, u: &HostUrgency) -> String {
+    let Some(list) = u
+        .severe_no_image_fix
+        .as_ref()
+        .filter(|_| no_fix_cell(repo, host) != "?")
+    else {
+        let why = if u.severe_no_image_fix.is_none() {
+            format!("images not scanned, rescan: tabularium cve {}", host.name)
+        } else {
+            "exposure unknown".to_string()
+        };
+        return p(&format!("severe, no image fix: ? ({why})"));
+    };
+    let rows: Vec<Vec<String>> = list
+        .iter()
+        .map(|e| {
+            vec![
+                severity_html(e.severity),
+                cve_link(&e.id),
+                esc(e.image.as_deref().unwrap_or("")),
+                esc(&e.package),
+                esc(&e.version),
+                esc(fix_text(e)),
+            ]
+        })
+        .collect();
+    format!(
+        "<h3 id=\"no-image-fix\">severe, no image fix ({})</h3>\n{}",
+        list.len(),
+        table("no-image-fix-table", &NO_FIX_HEAD, &rows)
+    )
+}
+
+/// The `containers:` sentence and the `main:` lines, as `containers_lines` in `urgent-report.jq`.
+fn containers(i: &Images) -> Vec<String> {
+    if i.declared == 0 {
+        return Vec::new();
+    }
+    let unscanned = i.declared.saturating_sub(i.scanned);
+    let mut line = format!("containers: {} images, {} scanned", i.declared, i.scanned);
+    if unscanned > 0 {
+        line.push_str(&format!(", {unscanned} not scanned"));
+        if !i.not_scanned.is_empty() {
+            let why: Vec<String> = i.not_scanned.iter().map(|(n, r)| format!("{n}: {r}")).collect();
+            line.push_str(&format!(" ({})", why.join(", ")));
+        }
+    }
+    let mut out = vec![p(&line)];
+    out.extend(i.main_not_scanned.iter().map(|(n, r)| p(&format!("main: {n}: {r}"))));
+    out
 }
 
 fn reasons(e: &UrgentEntry) -> String {
@@ -141,6 +226,7 @@ fn exposure_table(entries: &[ExposureEntry], known: bool) -> String {
                 } else {
                     esc(&format!("\"{}\"", e.reason.as_deref().unwrap_or("")))
                 },
+                esc(if e.container { "container" } else { "" }),
             ]
         })
         .collect();
@@ -201,7 +287,13 @@ pub fn section(repo: &Repo, host: &Host) -> String {
             table(
                 "exploited-table",
                 &EXPLOITED_HEAD,
-                &rows(&u.exploited_no_fix, false, &|_| "KEV".to_string())
+                &rows(&u.exploited_no_fix, false, &|e| {
+                    if e.fix_unknown {
+                        "KEV, fix unknown".to_string()
+                    } else {
+                        "KEV".to_string()
+                    }
+                })
             )
         )
     } else {
@@ -210,12 +302,12 @@ pub fn section(repo: &Repo, host: &Host) -> String {
             p("KEV catalogue unavailable")
         )
     };
-    let mut out = vec![urgent, severe(repo, host, u), exploited];
+    let mut out = vec![urgent, severe(repo, host, u), no_image_fix(repo, host, u), exploited];
     if let Some(entries) = &u.exposure_entries {
         out.push(exposure_table(entries, u.exposure_known == Some(true)));
     }
-    if let Some(n) = u.images.filter(|n| *n > 0) {
-        out.push(p(&format!("containers: {n} images declared, not scanned")));
+    if let Some(i) = &u.images {
+        out.extend(containers(i));
     }
     out.join("\n")
 }

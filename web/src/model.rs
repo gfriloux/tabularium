@@ -81,6 +81,20 @@ pub struct State {
     pub reason: Option<String>,
     pub toplevel: Option<String>,
     pub cves: Vec<Cve>,
+    /// Container images of the state; `None` for a scan made before images.
+    pub images: Option<Vec<ImageScan>>,
+}
+
+/// One container image of a scanned state.
+#[derive(Debug, Clone)]
+pub struct ImageScan {
+    pub name: String,
+    pub image: Option<String>,
+    pub pinned: bool,
+    pub scanned: bool,
+    pub reason: Option<String>,
+    /// Number of CVEs, `None` when the image was not scanned.
+    pub cves: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -143,6 +157,11 @@ pub struct UrgentEntry {
     pub reasons: Vec<String>,
     /// The packages through which the CVE is reached (empty when not recorded).
     pub via: Vec<String>,
+    /// The container the entry comes from, `None` for a package of the host.
+    pub image: Option<String>,
+    /// `fixed`, `not-fixed`, `wont-fix` or `unknown` (`severeNoImageFix` only).
+    pub fix: Option<String>,
+    pub fix_unknown: bool,
 }
 
 /// One line of the exposure of a configuration.
@@ -151,6 +170,8 @@ pub struct ExposureEntry {
     pub name: String,
     pub package: Option<String>,
     pub exposed: bool,
+    /// A declared container, not a service.
+    pub container: bool,
     pub origin: String,
     pub reason: Option<String>,
 }
@@ -167,10 +188,22 @@ pub struct HostUrgency {
     pub urgent: Vec<UrgentEntry>,
     pub exploited_no_fix: Vec<UrgentEntry>,
     pub severe_not_exposed: Vec<UrgentEntry>,
+    /// `None` for a scan without images.
+    pub severe_no_image_fix: Option<Vec<UrgentEntry>>,
     /// `None` when the export predates exposure (field absent).
     pub exposure_known: Option<bool>,
     pub exposure_entries: Option<Vec<ExposureEntry>>,
-    pub images: Option<u64>,
+    pub images: Option<Images>,
+}
+
+/// The containers of the deployed state, as the urgency export counts them.
+#[derive(Debug, Clone)]
+pub struct Images {
+    pub declared: u64,
+    pub scanned: u64,
+    /// (name, reason)
+    pub not_scanned: Vec<(String, String)>,
+    pub main_not_scanned: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone)]
