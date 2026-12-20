@@ -968,6 +968,39 @@ in {
       and (.hosts.h | no_fix_cell) == "1" and exit_class("") == 0
     '';
 
+  # A CVE the distribution will not fix in every package leaves the figure; a mixed one, or an unknown fix, stays.
+  rule_image_wont_fix =
+    rule "rule-image-wont-fix"
+    {
+      h = let
+        cs = [
+          (ientry "CVE-2026-31" "a" "9.1" "wont-fix")
+          (ientry "CVE-2026-31" "b" "9.1" "wont-fix")
+          (ientry "CVE-2026-32" "a" "9.1" "wont-fix")
+          (ientry "CVE-2026-32" "b" "9.1" "fixed")
+          (ientry "CVE-2026-33" "a" "9.1" "not-fixed")
+        ];
+      in
+        imageHost {
+          di = [(img "web" cs)];
+          ci.web = icmp "same" [] cs;
+        };
+      u = let
+        cs = [(ientry "CVE-2026-31" "a" "9.1" "wont-fix")];
+      in
+        imageHost {
+          di = [(img "web" cs)];
+          mi = [(imgNot "web" "scan failed")];
+          ci.web = icmp "partial" [] [];
+        };
+    }
+    noKev
+    ''
+      (.hosts.h | no_fix_count) == 2 and (.hosts.h | wont_fix_count) == 1
+      and (.hosts.h | no_fix_cell) == "2" and (.hosts.h.severeNoImageFix | length) == 5
+      and (.hosts.u | no_fix_count) == 1 and (.hosts.u | wont_fix_count) == 0
+    '';
+
   rule_image_remaining_severe_not_exposed =
     rule "rule-image-remaining-severe-not-exposed"
     {

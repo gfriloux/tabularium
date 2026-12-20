@@ -227,7 +227,13 @@ def no_image_scanned:
   (.images | type) == "object" and (.images.declared | type) == "number" and .images.declared > 0
   and .images.scanned == 0;
 # One per CVE and container: an image carries a CVE once, however many of its packages name it.
-def no_fix_count: [.severeNoImageFix[] | [.image, .id]] | unique | length;
+def no_fix_pairs: [.severeNoImageFix[] | [.image, .id]] | unique;
+# The [image, id] pairs whose every entry the distribution will not fix (grype `wont-fix`, fix known): they leave the figure.
+def wont_fix_groups:
+  [.severeNoImageFix | group_by([.image, .id])[]
+   | select(all(.[]; .fix == "wont-fix" and .fixUnknown != true)) | [.[0].image, .[0].id]];
+def wont_fix_count: wont_fix_groups | length;
+def no_fix_count: (no_fix_pairs | length) - wont_fix_count;
 def no_fix_cell:
   if urgent_cell == "?" or .severeNoImageFix == null or (.exposure // "unknown") == "unknown"
      or no_image_scanned then "?"
