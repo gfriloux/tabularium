@@ -32,3 +32,44 @@ def grype_cves:
 
 # Input: the same report. Date of the vulnerability database it was matched against.
 def grype_db: first(.descriptor?.db?.status?.built? | strings) // null;
+
+# Comparison of the images of two states, by container name. Input: none.
+# Null when either side has no `images` (a scan made before images existed).
+def image_comparison($from; $to):
+  def scanned: .status == "scanned";
+  def entries: [(.cves // [])[] | {id, package, version, type, severity, fix}]
+               | sort_by([-(.severity | tonumber? // 0), .id]);
+  def k: [.id, .package];
+  def lists($f; $t):
+    ($f | map(k)) as $fk | ($t | map(k)) as $tk
+    | {fixed: ($f | map(select(k as $x | $tk | index([$x]) | not))),
+       new: ($t | map(select(k as $x | $fk | index([$x]) | not))),
+       remaining: ($t | map(select(k as $x | $fk | index([$x]))))};
+  def none: {fixed: [], new: [], remaining: []};
+  if $from == null or $to == null then null
+  else
+    (($from | map({key: .name, value: .}) | from_entries)) as $f
+    | (($to | map({key: .name, value: .}) | from_entries)) as $t
+    | ([$f, $t] | map(keys[]) | unique) as $names
+    | [$names[] as $n
+       | ($f[$n]) as $a | ($t[$n]) as $b
+       | {key: $n,
+          value: (
+            if $a == null then
+              {status: "added", from: null, to: $b.digest} + none
+              + {new: (if $b | scanned then $b | entries else [] end)}
+            elif $b == null then
+              {status: "removed", from: $a.digest, to: null} + none
+            else
+              {from: $a.digest, to: $b.digest} as $d
+              | if ($a | scanned) and ($b | scanned) then
+                  if $a.digest != null and $a.digest == $b.digest
+                  then {status: "same"} + $d + none + {remaining: ($b | entries)}
+                  else {status: "changed"} + $d + lists($a | entries; $b | entries)
+                  end
+                elif ($a | scanned) or ($b | scanned) then {status: "partial"} + $d + none
+                else {status: "not scanned"} + $d + none
+                end
+            end)}]
+    | from_entries
+  end;

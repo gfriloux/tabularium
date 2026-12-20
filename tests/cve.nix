@@ -17,7 +17,9 @@
   pcre = "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-pcre2-10.46";
   # A pinned image of the image fixtures, and one CVE grype reports in it.
   hx = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+  hy = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
   img = "example.org/web:1.0@sha256:${hx}";
+  img2 = "example.org/web:2.0@sha256:${hy}";
   match = ''{"vulnerability":{"id":"CVE-2099-0001","cvss":[{"metrics":{"baseScore":9.8}}],"fix":{"state":"fixed"}},"relatedVulnerabilities":[],"artifact":{"name":"busybox","version":"1.0","type":"apk"}}'';
   scannedCve = ''{id: "CVE-2099-0001", package: "busybox", version: "1.0", type: "apk", severity: "9.8", fix: "fixed"}'';
   # A declared container: name, image, built.
@@ -607,6 +609,35 @@ in {
     tabularium cve clochette >stdout
     grep -q -- '--platform linux/amd64' $TMPDIR/syft.log
     jq -e '.predicate.states.deployed.images[0] | .status == "scanned" and .cves == []' $export_file
+  '';
+
+  # Deployed and main declare different digests; main's image no longer has the CVE.
+  cve_image_fixed_by_deploy = mkCve "cve-image-fixed-by-deploy" ''
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    exposure ${D} '[]' '[]' 1 '[${ctr "web" img "false"}]'
+    exposure ${M} '[]' '[]' 1 '[${ctr "web" img2 "false"}]'
+    syft_fixture ${img} webimg
+    syft_fixture ${img2} webimg2
+    grype_fixture webimg '[${match}]'
+    grype_fixture webimg2 '[]'
+    tabularium cve clochette >stdout
+    jq -e '.predicate.comparisons.deploy.images.web
+      | .status == "changed" and (.fixed | length) == 1 and .fixed[0].id == "CVE-2099-0001"
+        and .new == [] and .remaining == []' $export_file
+    jq -e '.predicate.comparisons.update | has("images") | not' $export_file
+    grep -Fxq '  images: fixed 1, new 0, remaining 0' stdout
+  '';
+
+  cve_image_not_scanned_line = mkCve "cve-image-not-scanned-line" ''
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    exposure ${D} '[]' '[]' 1 '[${ctr "web" img "false"}]'
+    tabularium cve clochette >stdout 2>err
+    grep -Fxq 'deployed: image web not scanned (registry unreadable)' stdout
+    absent 'main: image' stdout
   '';
 
   cve_images_null_when_eval_fails = mkCve "cve-images-null-when-eval-fails" ''

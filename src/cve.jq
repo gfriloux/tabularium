@@ -1,6 +1,9 @@
 # Comparison of two states of a host ($from → $to): CVEs fixed, new and
 # remaining in tiers, kernel counts apart, and bumps of important packages.
-# Run as: jq -s -f cve.jq <from state file> <to state file>
+# Run as: jq -s -L <src/jq> [--argjson images true] -f cve.jq <from state file> <to state file>
+# With images: the comparison also has the images of both states.
+
+include "images";
 
 def key: "\(.id)\u0000\(.package)";
 def entry: {id, package, version, severity};
@@ -26,8 +29,10 @@ else
   | ($b | map(select(key as $k | $akeys | index($k) | not))) as $new_all
   | ($gone_all | map(select(certain))) as $gone
   | (($from.important // []) | map({key: .name, value: .version}) | from_entries) as $before
+  | (if $ARGS.named.images == true then image_comparison($from.images; $to.images) else null end) as $images
   | {
       status: (if $missing == [] and ($from.warnings // []) + ($to.warnings // []) == []
+                  and (($images // {}) | all(.[]; .status != "partial"))
                then "ok" else "degraded" end),
       missingSources: $missing,
       fixed: (($gone | map(select(key as $k | $patched | index($k) | not)) | tiers)
@@ -41,4 +46,6 @@ else
               else [$to.important[] | select($before[.name] != null and $before[.name] != .version)
                     | {name, from: $before[.name], to: .version}] | sort_by(.name) end)
     }
+    # Only the deploy comparison: the update state has no images to compare.
+    + (if $ARGS.named.images == true then {images: $images} else {} end)
 end

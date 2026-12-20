@@ -711,8 +711,12 @@ cve_summary() {
   jq -r -L "$TABULARIUM_JQ" '
     include "report";
     include "exposure";
+    include "text";
     .predicate
     | comparison_lines(.states; .comparisons; false),
+      (("deployed", "main") as $s | (.states[$s].images // [])[]
+        | select(.status == "not scanned")
+        | "\($s): image \(.name | clean) not scanned (\(.reason | clean))"),
       (.states.deployed.exposure | select(type == "object" and (.entries | type) == "array") | "", exposure_lines)' "$1"
   echo
   echo "export: $1"
@@ -830,8 +834,8 @@ cve() {
   printf '%s\n' "$deployed" >"$work/deployed.json"
   printf '%s\n' "$main_state" >"$work/main.json"
   printf '%s\n' "$update" >"$work/update.json"
-  jq -s -f "$TABULARIUM_CVE_JQ" "$work/deployed.json" "$work/main.json" >"$work/deploy.json"
-  jq -s -f "$TABULARIUM_CVE_JQ" "$work/main.json" "$work/update.json" >"$work/update-cmp.json"
+  jq -s -L "$TABULARIUM_JQ" --argjson images true -f "$TABULARIUM_CVE_JQ" "$work/deployed.json" "$work/main.json" >"$work/deploy.json"
+  jq -s -L "$TABULARIUM_JQ" -f "$TABULARIUM_CVE_JQ" "$work/main.json" "$work/update.json" >"$work/update-cmp.json"
 
   subjects='[]'
   for path in $(jq -sr '[.[] | select(.status == "scanned") | .toplevel] | unique | .[]' \

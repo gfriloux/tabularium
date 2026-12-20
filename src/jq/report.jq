@@ -5,6 +5,15 @@ include "text";
 
 def report_cve_line: "    \(.severity | clean)  \(.id | clean)  \(.package | clean) \(.version | clean)";
 
+# Input: the images of a comparison. Sums over containers, then the ones that came or went.
+def image_lines:
+  [.[]] as $v
+  | def sum($k): [$v[][$k] | length] | add // 0;
+    def names($s): [to_entries[] | select(.value.status == $s) | .key | clean];
+    "  images: fixed \(sum("fixed")), new \(sum("new")), remaining \(sum("remaining"))"
+    + (names("added") | if length > 0 then ", added: \(join(", "))" else "" end)
+    + (names("removed") | if length > 0 then ", removed: \(join(", "))" else "" end);
+
 def comparison_lines($states; $comparisons; $detail):
   def line($label):
     if .status == "unavailable" then "\($label): unavailable (\(.why | clean))"
@@ -18,10 +27,13 @@ def comparison_lines($states; $comparisons; $detail):
     + {why: ([$from, $to] | map(select($states[.].status != "scanned") | "\(.): \($states[.].reason)") | join(", "))}
   | line("\($from) → \($to)"),
     (select(.status != "unavailable")
-      | (if $detail then
+      | (.images | select(. != null) | image_lines),
+        (if $detail then
            (("solid", "triage", "patch") as $k | (.fixed[$k] // []) | select(length > 0)
              | "  fixed, \($k):", (sort_by([-(.severity | tonumber? // 0), .id])[] | report_cve_line)),
-           ((.uncertain // []) | select(length > 0) | "  uncertain:", (.[] | report_cve_line))
+           ((.uncertain // []) | select(length > 0) | "  uncertain:", (.[] | report_cve_line)),
+           ((.images // {}) | to_entries[] | select(.value.fixed | length > 0)
+             | "  fixed, image \(.key | clean):", (.value.fixed[] | report_cve_line))
          else empty end),
         (if .bumps == null then "bumps \($from) → \($to): unknown"
          elif .bumps == [] then "bumps \($from) → \($to): none"
