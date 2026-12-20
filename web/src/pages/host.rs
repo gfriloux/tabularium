@@ -38,9 +38,10 @@ pub fn render(store: &Store, now: &str) -> Vec<(PathBuf, String)> {
         .flat_map(|repo| {
             repo.hosts.iter().map(move |host| {
                 let body = format!(
-                    "{}\n{}\n{}\n{}",
+                    "{}\n{}\n{}\n{}\n{}",
                     header(repo, host),
                     cve_section(repo, host),
+                    images_section(host),
                     components_section(host),
                     deployments_section(repo, host)
                 );
@@ -433,6 +434,52 @@ fn bumps(scan: &Scan) -> String {
 }
 
 // --- Components and deployments ---------------------------------------------
+
+/// The container images of the deployed state; nothing for a scan made before images.
+fn images_section(host: &Host) -> String {
+    let Some(scan) = host
+        .scan
+        .as_ref()
+        .filter(|_| scan_status(host) == ScanStatus::Scanned)
+    else {
+        return String::new();
+    };
+    let images = match &scan.deployed.images {
+        Some(i) if !i.is_empty() => i,
+        _ => return String::new(),
+    };
+    let rows: Vec<Vec<String>> = images
+        .iter()
+        .map(|i| {
+            let status = match (&i.reason, i.scanned) {
+                (_, true) => "scanned".to_string(),
+                (Some(r), false) => format!("not scanned ({r})"),
+                (None, false) => "not scanned".to_string(),
+            };
+            vec![
+                esc(&i.name),
+                esc(i.image.as_deref().unwrap_or("-")),
+                esc(if i.pinned { "pinned" } else { "tag only" }),
+                esc(&status),
+                i.cves.map_or("-".to_string(), |n| n.to_string()),
+            ]
+        })
+        .collect();
+    format!(
+        "<section id=\"images\">\n<h2>Images</h2>\n{}\n</section>",
+        table(
+            "images-table",
+            &[
+                ("name", false),
+                ("image", false),
+                ("pinned", false),
+                ("status", false),
+                ("CVE", true),
+            ],
+            &rows,
+        )
+    )
+}
 
 fn components_section(host: &Host) -> String {
     let (note, sbom) = match sbom_status(host) {

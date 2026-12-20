@@ -164,23 +164,67 @@ pub fn severe_cell(repo: &Repo, host: &Host) -> String {
     }
 }
 
-/// ` [N images not scanned]`-style marker of the host's row, empty unless the urgency is current.
-pub fn images_marker(repo: &Repo, host: &Host) -> String {
+/// One per CVE and container, as `no_fix_count` in `urgency.jq`.
+pub fn no_fix_count(list: &[UrgentEntry]) -> usize {
+    list.iter()
+        .map(|e| (e.image.as_deref(), e.id.as_str()))
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+}
+
+/// The `severe, no image fix` cell as text, the one of `no_fix_cell` in `urgency.jq`.
+pub fn no_fix_cell(repo: &Repo, host: &Host) -> String {
     match urgency_state(repo, host) {
-        UrgencyState::Current(u) if u.images.unwrap_or(0) > 0 => {
-            format!(" [{} images not scanned]", u.images.unwrap_or(0))
-        }
-        _ => String::new(),
+        UrgencyState::Absent | UrgencyState::Stale => "?".to_string(),
+        UrgencyState::Outdated => "-".to_string(),
+        UrgencyState::Current(u) => match &u.severe_no_image_fix {
+            Some(l)
+                if urgent_cell(repo, host) != "?"
+                    && u.exposure_known == Some(true)
+                    && !no_image_scanned(u) =>
+            {
+                no_fix_count(l).to_string()
+            }
+            _ => "?".to_string(),
+        },
+    }
+}
+
+/// Images declared and none read (`--no-images`, every image failed): no figure, never 0.
+pub fn no_image_scanned(u: &HostUrgency) -> bool {
+    u.images
+        .as_ref()
+        .is_some_and(|i| i.declared > 0 && i.scanned == 0)
+}
+
+/// ` [N images not scanned]` marker of the host's row (`images_marker` in `urgency.jq`), empty
+/// unless the urgency is current.
+pub fn images_marker(repo: &Repo, host: &Host) -> String {
+    let UrgencyState::Current(u) = urgency_state(repo, host) else {
+        return String::new();
+    };
+    match u
+        .images
+        .as_ref()
+        .map_or(0, |i| i.declared.saturating_sub(i.scanned))
+    {
+        0 => String::new(),
+        1 => " [1 image not scanned]".to_string(),
+        n => format!(" [{n} images not scanned]"),
     }
 }
 
 /// The markers an entry of a host carries in the lists of CVEs, urgent first; none unless the
-/// host's urgency is current.
+/// host's urgency is current. Only the host's own packages: an image entry of the same CVE and
+/// package name is another package.
 pub fn urgency_marks(repo: &Repo, host: &Host, id: &str, package: &str) -> Vec<&'static str> {
     let UrgencyState::Current(u) = urgency_state(repo, host) else {
         return Vec::new();
     };
-    let named = |l: &[UrgentEntry]| l.iter().any(|e| e.id == id && e.package == package);
+    let named = |l: &[UrgentEntry]| {
+        l.iter()
+            .any(|e| e.image.is_none() && e.id == id && e.package == package)
+    };
     [
         (named(&u.urgent), "[urgent]"),
         (named(&u.exploited_no_fix), "[exploited, no fix]"),

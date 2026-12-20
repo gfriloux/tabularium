@@ -243,6 +243,7 @@ mod tests {
             reason: None,
             toplevel: None,
             cves: vec![],
+            images: None,
         }
     }
 

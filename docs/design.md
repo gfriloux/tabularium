@@ -133,7 +133,7 @@ Consequences (designer's notes):
 | Goal | Brick | Note |
 |---|---|---|
 | Host SBOM | **bombon** (nikstur) | CycloneDX, PURL from nixpkgs `meta.identifiers`, records patches |
-| Container SBOM | **syft** on the images declared in `virtualisation.oci-containers` | Pin the CycloneDX schema version |
+| Container SBOM | **syft** on the images declared in `virtualisation.oci-containers`, matched by **grype** | CycloneDX cached by digest; done 2026-12-20, [images.md](images.md) |
 | CVE | **vulnxscan** (tiiuae/sbomnix: grype + OSV + vulnix, nixpkgs patch detection) | Local DBs + OSV API; chosen over grype alone in lot 4 |
 | VEX | **OpenVEX** files, written with **vexctl**, fed to `grype --vex` | No Nix tool emits VEX; statements are authored by hand |
 | Lock freshness | **flake-checker** (DeterminateSystems), or read `flake.lock` directly | |
@@ -172,7 +172,7 @@ Each lot is usable on its own.
    see [spec](superpowers/specs/2026-11-07-lot2-freshness-design.md).
 3. **SBOMs.** Host closures, CycloneDX (bombon). **Done** (2026-11-08), see
    [spec](superpowers/specs/2026-11-08-lot3-sbom-design.md). Container images
-   postponed: `nixos` pins them by tag without digest.
+   with `tabularium cve` (piece B of the urgency, below).
 4. **CVEs and important bumps.** **Done** (2026-11-08), see
    [spec](superpowers/specs/2026-11-08-lot4-cve-design.md). VEX postponed until
    results can be looked at (owner).
@@ -186,8 +186,11 @@ Each lot is usable on its own.
    [spec](superpowers/specs/2026-12-07-urgent-design.md). Exposure (a severe CVE is urgent only on an exposed
    package) **done** (2026-12-19), see
    [spec](superpowers/specs/2026-12-15-exposure-design.md) and [exposure.md](exposure.md).
-   Next: scan the declared container images, then the exceptions (OpenVEX,
-   "seen, later"), then the `update` state with every input.
+   Container images **done** (2026-12-20): `tabularium cve` scans the images each
+   state declares (syft, grype), `urgent` judges them with the same rule and
+   a list of its own (`severe, no image fix`), see
+   [spec](superpowers/specs/2026-12-20-images-design.md) and [images.md](images.md).
+   Next: the exceptions (OpenVEX, "seen, later"), then the `update` state with every input.
 
 ## Open questions (owner)
 

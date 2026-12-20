@@ -141,6 +141,61 @@
       updateCmp = cmp {solid = [fix];} {};
     };
   urgentHost = host {updateCmp = cmp {solid = [(entry "CVE-2026-10" "openssl" "9.8")];} {};};
+  # An image CVE: an entry with grype's type and fix state.
+  ientry = id: package: severity: fix:
+    entry id package severity
+    // {
+      type = "deb";
+      inherit fix;
+    };
+  # A container image scanned with `cves`.
+  img = name: cves: {
+    inherit name cves;
+    image = "example.org/${name}:1.0@sha256:aaaa";
+    digest = "sha256:aaaa";
+    pinned = true;
+    status = "scanned";
+  };
+  # A container image not scanned, for `reason`.
+  imgNot = name: reason: {
+    inherit name reason;
+    image = "example.org/${name}:1.0";
+    digest = null;
+    pinned = false;
+    status = "not scanned";
+    cves = null;
+  };
+  # A container entry of an exposure object.
+  cont = name: exposed: {
+    inherit name exposed;
+    kind = "container";
+    origin = "deduced";
+    reason = null;
+  };
+  # The deploy comparison of one container: `status`, CVEs fixed and remaining.
+  icmp = status: fixed: remaining: {
+    inherit status fixed remaining;
+    from = "sha256:aaaa";
+    to = "sha256:bbbb";
+    new = [];
+  };
+  # A host whose deployed state has the images `di`, main the images `mi`, the deploy comparison the images `ci`;
+  # both states carry the exposure entries `ex` (`de` overrides the deployed exposure object), the deployed
+  # state the CVEs `cves`, the deploy fixes `fixed`.
+  imageHost = {
+    di,
+    mi ? di,
+    ci,
+    ex ? [(cont "web" true)],
+    de ? expo ex,
+    cves ? [],
+    fixed ? {},
+  }:
+    host {
+      deployed = withExposure de (state cves // {images = di;});
+      main = withExposure (expo ex) (state [] // {images = mi;});
+      deployCmp = cmp fixed {images = ci;};
+    };
 in {
   urgency_severity_nine =
     rule "urgency-severity-nine"
@@ -750,10 +805,399 @@ in {
     }
     noKev
     ''
-      .hosts.a.images == 6 and (.hosts.a | images_marker) == " [6 images not scanned]"
-      and .hosts.b.images == 0 and (.hosts.b | images_marker) == ""
+      .hosts.a.images == {declared: 6, scanned: 0, notScanned: [], mainNotScanned: []}
+      and (.hosts.a | images_marker) == " [6 images not scanned]"
+      and .hosts.b.images == {declared: 0, scanned: 0, notScanned: [], mainNotScanned: []}
+      and (.hosts.b | images_marker) == ""
       and .hosts.c.images == null and (.hosts.c | images_marker) == ""
     '';
+
+  rule_image_fixed_kev =
+    rule "rule-image-fixed-kev"
+    {
+      h = imageHost {
+        di = [(img "web" [(ientry "CVE-2026-1" "openssl" "5.0" "fixed")])];
+        ci.web = icmp "changed" [(ientry "CVE-2026-1" "openssl" "5.0" "fixed")] [];
+      };
+    }
+    kev1
+    ''
+      .hosts.h.urgent == [{id: "CVE-2026-1", package: "openssl", version: "1", severity: "5.0", image: "web",
+                           tier: "image", action: "deploy", reasons: ["KEV"], via: []}]
+      and .hosts.h.exploitedNoFix == [] and .hosts.h.severeNoImageFix == [] and .hosts.h.severeNotExposed == []
+    '';
+
+  rule_image_fixed_severe_exposed =
+    rule "rule-image-fixed-severe-exposed"
+    {
+      h = imageHost {
+        di = [(img "web" [(ientry "CVE-2026-10" "openssl" "9.8" "fixed")])];
+        ci.web = icmp "changed" [(ientry "CVE-2026-10" "openssl" "9.8" "fixed")] [];
+      };
+    }
+    noKev
+    ''
+      (.hosts.h.urgent | length) == 1 and .hosts.h.urgent[0].via == ["web"] and .hosts.h.urgent[0].image == "web"
+      and .hosts.h.urgent[0].reasons == ["severity"] and .hosts.h.urgent[0].tier == "image"
+      and .hosts.h.urgent[0].action == "deploy" and .hosts.h.severeNotExposed == []
+    '';
+
+  # Exposure of the container unknown (no container entry, or no exposure at all): judged exposed, no via.
+  rule_image_fixed_severe_exposure_unknown =
+    rule "rule-image-fixed-severe-exposure-unknown"
+    {
+      h = imageHost {
+        di = [(img "web" [(ientry "CVE-2026-10" "openssl" "9.8" "fixed")])];
+        ci.web = icmp "changed" [(ientry "CVE-2026-10" "openssl" "9.8" "fixed")] [];
+        ex = [(ent "openssh" "openssh" true [])];
+      };
+      n = imageHost {
+        di = [(img "web" [(ientry "CVE-2026-10" "openssl" "9.8" "fixed")])];
+        ci.web = icmp "changed" [(ientry "CVE-2026-10" "openssl" "9.8" "fixed")] [];
+        de = null;
+      };
+    }
+    noKev
+    ''
+      all(.hosts.h, .hosts.n;
+          .urgent == [{id: "CVE-2026-10", package: "openssl", version: "1", severity: "9.8", image: "web",
+                       tier: "image", action: "deploy", reasons: ["severity"], via: []}]
+          and .severeNotExposed == [])
+      and .hosts.h.exposure == "known"
+      and .hosts.n.exposure == "unknown" and (.hosts.n | no_fix_cell) == "?"
+      and exit_class("") == 10
+    '';
+
+  rule_image_remaining_severe_exposure_unknown =
+    rule "rule-image-remaining-severe-exposure-unknown"
+    {
+      h = imageHost {
+        di = [(img "web" [(ientry "CVE-2026-10" "openssl" "9.1" "not-fixed")])];
+        ci.web = icmp "same" [] [(ientry "CVE-2026-10" "openssl" "9.1" "not-fixed")];
+        ex = [(ent "openssh" "openssh" true [])];
+      };
+      n = imageHost {
+        di = [(img "web" [(ientry "CVE-2026-10" "openssl" "9.1" "not-fixed")])];
+        ci.web = icmp "same" [] [(ientry "CVE-2026-10" "openssl" "9.1" "not-fixed")];
+        de = null;
+      };
+    }
+    noKev
+    ''
+      all(.hosts.h, .hosts.n;
+          .severeNoImageFix == [{id: "CVE-2026-10", package: "openssl", version: "1", severity: "9.1",
+                                 image: "web", fix: "not-fixed", fixUnknown: false}]
+          and .urgent == [] and .exploitedNoFix == [])
+      and .hosts.h.exposure == "known" and (.hosts.h | no_fix_cell) == "1"
+      and .hosts.n.exposure == "unknown" and (.hosts.n | no_fix_cell) == "?"
+      and exit_class("") == 0
+    '';
+
+  # An image `scanned` without a CVE list claims nothing and counts as not scanned; entries that are not
+  # objects with a string name are ignored but still count as declared, hence in the marker.
+  rule_image_malformed =
+    rule "rule-image-malformed"
+    {
+      h = imageHost {
+        di = [
+          ((img "web" []) // {cves = null;})
+          3
+          {image = "example.org/x:1.0";}
+          (img "db" [(ientry "CVE-2026-1" "openssl" "5.0" "fixed")])
+        ];
+        ci = {
+          web = icmp "same" [] [];
+          db = icmp "same" [] [(ientry "CVE-2026-1" "openssl" "5.0" "fixed")];
+        };
+        ex = [(cont "web" true) (cont "db" true)];
+      };
+    }
+    kev1
+    ''
+      .hosts.h.images == {declared: 4, scanned: 1, notScanned: [{name: "web", reason: null}], mainNotScanned: []}
+      and (.hosts.h | images_marker) == " [3 images not scanned]"
+      and (.hosts.h.exploitedNoFix | map(.image)) == ["db"] and .hosts.h.urgent == []
+    '';
+
+  rule_image_fixed_severe_not_exposed =
+    rule "rule-image-fixed-severe-not-exposed"
+    {
+      h = imageHost {
+        di = [(img "web" [(ientry "CVE-2026-10" "openssl" "9.8" "fixed")])];
+        ci.web = icmp "changed" [(ientry "CVE-2026-10" "openssl" "9.8" "fixed")] [];
+        ex = [(cont "web" false)];
+      };
+    }
+    noKev
+    ''
+      .hosts.h.urgent == []
+      and .hosts.h.severeNotExposed == [{id: "CVE-2026-10", package: "openssl", version: "1", severity: "9.8",
+                                         image: "web", tier: "image", action: "deploy"}]
+      and .hosts.h.severeNoImageFix == [] and exit_class("") == 0
+    '';
+
+  rule_image_remaining_kev =
+    rule "rule-image-remaining-kev"
+    {
+      h = imageHost {
+        di = [(img "web" [(ientry "CVE-2026-1" "openssl" "5.0" "not-fixed")])];
+        ci.web = icmp "same" [] [(ientry "CVE-2026-1" "openssl" "5.0" "not-fixed")];
+      };
+    }
+    kev1
+    ''
+      .hosts.h.urgent == []
+      and .hosts.h.exploitedNoFix == [{id: "CVE-2026-1", package: "openssl", version: "1", severity: "5.0",
+                                       image: "web", fixUnknown: false}]
+      and .hosts.h.severeNoImageFix == []
+    '';
+
+  rule_image_remaining_severe_exposed =
+    rule "rule-image-remaining-severe-exposed"
+    {
+      h = imageHost {
+        di = [(img "web" [(ientry "CVE-2026-10" "openssl" "9.1" "fixed")])];
+        ci.web = icmp "same" [] [(ientry "CVE-2026-10" "openssl" "9.1" "fixed")];
+      };
+    }
+    noKev
+    ''
+      .hosts.h.urgent == [] and .hosts.h.exploitedNoFix == [] and .hosts.h.severeNotExposed == []
+      and .hosts.h.severeNoImageFix == [{id: "CVE-2026-10", package: "openssl", version: "1", severity: "9.1",
+                                         image: "web", fix: "fixed", fixUnknown: false}]
+      and (.hosts.h | no_fix_cell) == "1" and exit_class("") == 0
+    '';
+
+  rule_image_remaining_severe_not_exposed =
+    rule "rule-image-remaining-severe-not-exposed"
+    {
+      h = imageHost {
+        di = [(img "web" [(ientry "CVE-2026-10" "openssl" "9.1" "fixed")])];
+        ci.web = icmp "same" [] [(ientry "CVE-2026-10" "openssl" "9.1" "fixed")];
+        ex = [(cont "web" false)];
+      };
+    }
+    noKev
+    ''
+      .hosts.h.urgent == [] and .hosts.h.exploitedNoFix == [] and .hosts.h.severeNotExposed == []
+      and .hosts.h.severeNoImageFix == [] and (.hosts.h | no_fix_cell) == "0"
+    '';
+
+  rule_image_removed =
+    rule "rule-image-removed"
+    {
+      h = imageHost {
+        di = [(img "web" [(ientry "CVE-2026-1" "openssl" "5.0" "fixed") (ientry "CVE-2026-10" "zlib" "9.8" "fixed")])];
+        mi = [];
+        ci.web = icmp "removed" [] [];
+      };
+    }
+    kev1
+    ''
+      .hosts.h.urgent == [] and .hosts.h.exploitedNoFix == [] and .hosts.h.severeNotExposed == []
+      and .hosts.h.severeNoImageFix == []
+    '';
+
+  # main's image not scanned (partial), or no comparison at all: the CVEs stay listed, fix unknown.
+  rule_image_main_unscanned =
+    rule "rule-image-main-unscanned"
+    {
+      h = imageHost {
+        di = [(img "web" [(ientry "CVE-2026-1" "openssl" "5.0" "fixed") (ientry "CVE-2026-10" "zlib" "9.8" "not-fixed")])];
+        mi = [(imgNot "web" "registry unreadable")];
+        ci.web = icmp "partial" [] [];
+      };
+      b = host {
+        deployed = withExposure (expo [(cont "web" true)]) (state [] // {images = [(img "web" [(ientry "CVE-2026-10" "zlib" "9.8" "not-fixed")])];});
+        main = {
+          status = "skipped";
+          reason = "needs build";
+        };
+        deployCmp = {status = "unavailable";};
+      };
+    }
+    kev1
+    ''
+      .hosts.h.urgent == []
+      and .hosts.h.severeNoImageFix == [{id: "CVE-2026-10", package: "zlib", version: "1", severity: "9.8",
+                                         image: "web", fix: "not-fixed", fixUnknown: true}]
+      and .hosts.h.exploitedNoFix == [{id: "CVE-2026-1", package: "openssl", version: "1", severity: "5.0",
+                                       image: "web", fixUnknown: true}]
+      and .hosts.h.images.mainNotScanned == [{name: "web", reason: "registry unreadable"}]
+      and (.hosts.h | images_marker) == ""
+      and (.hosts.b.severeNoImageFix | map([.id, .fixUnknown])) == [["CVE-2026-10", true]]
+    '';
+
+  rule_image_deployed_unscanned =
+    rule "rule-image-deployed-unscanned"
+    {
+      h = imageHost {
+        di = [(imgNot "web" "registry unreadable")];
+        ci.web = icmp "not scanned" [] [];
+      };
+    }
+    kev1
+    ''
+      .hosts.h.urgent == [] and .hosts.h.exploitedNoFix == [] and .hosts.h.severeNotExposed == []
+      and .hosts.h.severeNoImageFix == []
+      and .hosts.h.images == {declared: 1, scanned: 0, notScanned: [{name: "web", reason: "registry unreadable"}],
+                              mainNotScanned: []}
+      and (.hosts.h | images_marker) == " [1 image not scanned]"
+      # Nothing was read: never 0.
+      and (.hosts.h | no_fix_cell) == "?"
+    '';
+
+  rule_image_and_package_same_name =
+    rule "rule-image-and-package-same-name"
+    {
+      h = imageHost {
+        di = [(img "web" [(ientry "CVE-2026-10" "openssl" "9.8" "fixed")])];
+        ci.web = icmp "changed" [(ientry "CVE-2026-10" "openssl" "9.8" "fixed")] [];
+        ex = [(cont "web" true) (ent "nginx" "nginx" true ["openssl"])];
+        fixed.solid = [(entry "CVE-2026-10" "openssl" "9.8")];
+      };
+    }
+    noKev
+    ''
+      (.hosts.h.urgent | map([.id, .package, .image, .via]))
+        == [["CVE-2026-10", "openssl", null, ["nginx"]], ["CVE-2026-10", "openssl", "web", ["web"]]]
+      and (.hosts.h.urgent[0] | has("image") | not)
+    '';
+
+  rule_two_images_same_cve =
+    rule "rule-two-images-same-cve"
+    {
+      h = imageHost {
+        di = [
+          (img "web" [(ientry "CVE-2026-10" "openssl" "9.8" "fixed")])
+          (img "worker" [(ientry "CVE-2026-10" "openssl" "9.8" "fixed")])
+        ];
+        ci = {
+          web = icmp "changed" [(ientry "CVE-2026-10" "openssl" "9.8" "fixed")] [];
+          worker = icmp "changed" [(ientry "CVE-2026-10" "openssl" "9.8" "fixed")] [];
+        };
+        ex = [(cont "web" true) (cont "worker" true)];
+      };
+    }
+    noKev
+    ''(.hosts.h.urgent | map(.image)) == ["web", "worker"]'';
+
+  # tabularium.exposure.openssl is about the host's openssl: it does not reach inside the image.
+  rule_package_correction_not_on_image =
+    rule "rule-package-correction-not-on-image"
+    {
+      h = imageHost {
+        di = [(img "web" [(ientry "CVE-2026-10" "openssl" "9.8" "fixed")])];
+        ci.web = icmp "changed" [(ientry "CVE-2026-10" "openssl" "9.8" "fixed")] [];
+        ex = [(ent "openssl" "openssl" false null) (cont "web" true)];
+      };
+    }
+    noKev
+    ''
+      (.hosts.h.urgent | map([.image, .via])) == [["web", ["web"]]] and .hosts.h.severeNotExposed == []
+      and .hosts.h.exposure == "known"
+    '';
+
+  rule_image_exit_10 =
+    rule "rule-image-exit-10"
+    {
+      h = imageHost {
+        di = [(img "web" [(ientry "CVE-2026-10" "openssl" "9.8" "fixed")])];
+        ci.web = icmp "changed" [(ientry "CVE-2026-10" "openssl" "9.8" "fixed")] [];
+      };
+    }
+    kev1
+    ''exit_class("") == 10 and (.hosts.h.urgent | map(.tier)) == ["image"]'';
+
+  rule_image_unscanned_exit_0 =
+    rule "rule-image-unscanned-exit-0"
+    {
+      h = imageHost {
+        di = [(imgNot "web" "built by Nix") (imgNot "db" "scan failed")];
+        ci = {
+          web = icmp "not scanned" [] [];
+          db = icmp "not scanned" [] [];
+        };
+        ex = [(cont "web" true) (cont "db" true)];
+      };
+    }
+    kev1
+    ''exit_class("") == 0 and (.hosts.h | images_marker) == " [2 images not scanned]"'';
+
+  # A scan made before images: every declared image counts as not scanned, nothing is claimed.
+  rule_old_scan_images =
+    rule "rule-old-scan-images"
+    {
+      h = host {
+        deployed = withExposure ((expo [(cont "web" true)]) // {images = 5;}) (state []);
+        main = withExposure (expo [(cont "web" true)]) (state []);
+      };
+    }
+    kev1
+    ''
+      .hosts.h.images == {declared: 5, scanned: 0, notScanned: [], mainNotScanned: []}
+      and .hosts.h.severeNoImageFix == null
+      and (.hosts.h | images_marker) == " [5 images not scanned]"
+      and (.hosts.h | no_fix_cell) == "?"
+    '';
+
+  rule_marker_one =
+    rule "rule-marker-one"
+    {
+      h = imageHost {
+        di = [(img "a" []) (img "b" []) (imgNot "c" "skipped") (img "d" [])];
+        ci = {};
+        ex = map (n: cont n true) ["a" "b" "c" "d"];
+      };
+      i = imageHost {
+        di = [(img "a" [])];
+        ci = {};
+        ex = [(cont "a" true)];
+      };
+    }
+    noKev
+    ''
+      .hosts.h.images.declared == 4 and .hosts.h.images.scanned == 3
+      and (.hosts.h | images_marker) == " [1 image not scanned]"
+      and (.hosts.i | images_marker) == ""
+      # One image scanned: the figure stays, the marker carries the rest.
+      and (.hosts.h | no_fix_cell) == "0"
+    '';
+
+  rule_main_only_unscanned =
+    rule "rule-main-only-unscanned"
+    {
+      h = imageHost {
+        di = [(img "web" [])];
+        mi = [(imgNot "web" "scan failed")];
+        ci.web = icmp "partial" [] [];
+      };
+    }
+    noKev
+    ''
+      .hosts.h.images == {declared: 1, scanned: 1, notScanned: [],
+                          mainNotScanned: [{name: "web", reason: "scan failed"}]}
+      and (.hosts.h | images_marker) == ""
+    '';
+
+  rule_marker_old_number =
+    rule "rule-marker-old-number"
+    {h = host {};}
+    noKev
+    ''({images: 3} | images_marker) == " [3 images not scanned]"'';
+
+  # An exposure unknown (piece A) makes the no-fix figure unknown.
+  rule_no_fix_cell_exposure_unknown =
+    rule "rule-no-fix-cell-exposure-unknown"
+    {
+      h = host {
+        deployed = withExposure null (state [] // {images = [(img "web" [(ientry "CVE-2026-10" "zlib" "9.8" "fixed")])];});
+        main = withExposure (expo []) (state [] // {images = [(img "web" [(ientry "CVE-2026-10" "zlib" "9.8" "fixed")])];});
+        deployCmp = cmp {} {images.web = icmp "same" [] [(ientry "CVE-2026-10" "zlib" "9.8" "fixed")];};
+      };
+    }
+    noKev
+    ''.hosts.h.exposure == "unknown" and (.hosts.h | no_fix_cell) == "?"'';
 
   # Malformed entries make the exposure incomplete: a severe fix on a package no entry names stays urgent.
   rule_malformed_exposure =
@@ -806,6 +1250,47 @@ in {
       and .hosts.e.exposure == "known" and .hosts.e.urgent[0].via == ["curl"]
       and (.hosts.e.exposureEntries | length) == 1
     '';
+
+  # A container entry has no package nor closure: it is still complete.
+  rule_container_entry_complete =
+    rule "rule-container-entry-complete"
+    {
+      h = exposedHost (expo [
+        {
+          name = "web";
+          kind = "container";
+          exposed = true;
+          origin = "deduced";
+          reason = null;
+        }
+      ]) (entry "CVE-2026-10" "zlib" "9.8");
+    }
+    noKev
+    ''
+      .hosts.h.exposure == "known"
+      and .hosts.h.exposureEntries == [{name: "web", package: null, exposed: true, origin: "deduced", reason: null, kind: "container"}]
+    '';
+
+  rule_service_without_closure_still_incomplete =
+    rule "rule-service-without-closure-still-incomplete"
+    {
+      h = exposedHost (expo [
+        {
+          name = "web";
+          kind = "container";
+          exposed = true;
+          origin = "deduced";
+          reason = null;
+        }
+        {
+          name = "x";
+          exposed = true;
+          package = "x";
+        }
+      ]) (entry "CVE-2026-10" "zlib" "9.8");
+    }
+    noKev
+    ''.hosts.h.exposure == "unknown"'';
 
   # A root whose store name is not the package name: a CVE on that name is on the service.
   rule_exposed_root_name =

@@ -71,6 +71,27 @@
       };
     }
   ];
+  digest = builtins.concatStringsSep "" (builtins.genList (_: "a") 64);
+  withContainers = extra:
+    nixos ([
+        module
+        {
+          virtualisation.oci-containers.containers = {
+            web.image = "example.org/web:1.0@sha256:${digest}";
+            built = {
+              image = "local/built";
+              imageFile = pkgs.hello;
+            };
+          };
+        }
+      ]
+      ++ extra);
+  correction = {
+    tabularium.exposure.web = {
+      exposed = false;
+      reason = "internal";
+    };
+  };
 in {
   exposure-deduced = check "exposure-deduced" (deduced {
     config.services.tailscale = svc "tailscale" "1.104.5";
@@ -329,5 +350,63 @@ in {
       exposed = false;
       reason = "tailscale only";
     }
+  ];
+
+  # The declared containers, read from a real NixOS evaluation.
+  exposure-containers-listed =
+    check "exposure-containers-listed" (let
+      e = exposure {inherit (withContainers []) config options;};
+    in {
+      inherit (e) containers images;
+    }) {
+      containers = [
+        {
+          name = "built";
+          image = "local/built";
+          built = true;
+        }
+        {
+          name = "web";
+          image = "example.org/web:1.0@sha256:${digest}";
+          built = false;
+        }
+      ];
+      images = 2;
+    };
+
+  # hostPlatform set, or unset (legacy `system` argument): both give the platform.
+  exposure-platform-read = check "exposure-platform-read" (let
+    s = nixos [{nixpkgs.hostPlatform = "x86_64-linux";}];
+  in [
+    (exposure s).platform
+    (exposure plain).platform
+  ]) ["x86_64-linux" "x86_64-linux"];
+
+  exposure-no-containers = check "exposure-no-containers" [
+    (exposure {inherit (plain) config options;}).containers
+    (exposure {config = {};}).containers
+  ] [[] []];
+
+  # A correction may name a container instead of a service.
+  exposure-correction-on-container =
+    check "exposure-correction-on-container" (let
+      s = withContainers [correction];
+      c = builtins.head (exposure {inherit (s) config options;}).corrections;
+    in {
+      toplevel = (builtins.tryEval s.config.system.build.toplevel.drvPath).success;
+      inherit (c) name exposed reason package;
+    }) {
+      toplevel = true;
+      name = "web";
+      exposed = false;
+      reason = "internal";
+      package = null;
+    };
+
+  exposure-correction-on-nothing = check "exposure-correction-on-nothing" (let
+    s = nixos [module correction];
+  in
+    map (a: a.message) (builtins.filter (a: !a.assertion) s.config.assertions)) [
+    "tabularium.exposure.web: set `package`, services.web has none and no container is named web"
   ];
 }

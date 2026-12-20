@@ -34,8 +34,8 @@ in {
   # nothing else in the system reads them.
   config.assertions =
     lib.mapAttrsToList (name: e: {
-      assertion = builtins.seq e.reason (builtins.seq e.exposed (e.package != null || (config.services.${name}.package or null) != null));
-      message = "tabularium.exposure.${name}: set `package`, services.${name} has none";
+      assertion = builtins.seq e.reason (builtins.seq e.exposed (e.package != null || (config.services.${name}.package or null) != null || config.virtualisation.oci-containers.containers ? ${name}));
+      message = "tabularium.exposure.${name}: set `package`, services.${name} has none and no container is named ${name}";
     })
     config.tabularium.exposure;
 }

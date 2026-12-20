@@ -101,7 +101,8 @@ fn cells(row: &str) -> Vec<String> {
 
 const URGENT_COL: usize = 3;
 const SEVERE_COL: usize = 4;
-const EXPLOITED_COL: usize = 5;
+const NO_FIX_COL: usize = 5;
+const EXPLOITED_COL: usize = 6;
 
 #[test]
 fn fleet_shows_the_urgent_and_exploited_cells() {
@@ -583,7 +584,7 @@ fn reads_exposure_fields() {
     );
     assert!(p.contains("CVE-2026-1"), "{p}");
     assert!(
-        p.contains("containers: 6 images declared, not scanned"),
+        p.contains("containers: 6 images, 0 scanned, 6 not scanned"),
         "{p}"
     );
 }
@@ -683,8 +684,9 @@ fn fleet_has_severe_not_exposed_column() {
     let u = index.find("<th").map(|_| &index[..]).unwrap();
     let a = u.find(">urgent<").expect("urgent head");
     let b = u.find(">severe, not exposed<").expect("severe head");
+    let n = u.find(">severe, no image fix<").expect("no fix head");
     let c = u.find(">exploited, no fix<").expect("exploited head");
-    assert!(a < b && b < c, "{index}");
+    assert!(a < b && b < n && n < c, "{index}");
 }
 
 #[test]
@@ -715,4 +717,191 @@ fn an_empty_unknown_exposure_does_not_say_nothing_exposed() {
     let p = f.generate().read("host/nixos/skitarii.html");
     assert!(!p.contains("nothing exposed"), "{p}");
     assert!(p.contains("id=\"exposure\""), "{p}");
+}
+
+/// A host with three images: web and cache scanned, db not; cache not scanned on main either.
+/// CVE-2026-22 is in two packages of the first container.
+fn image_host(container: &str) -> String {
+    format!(
+        r#"{{"scan":"{SCAN}","scanAgeDays":23,"coverage":"covered","unknown":[],"degraded":[],
+"urgent":[{{"id":"CVE-2026-20","package":"openssl","version":"1.0","severity":9.8,"tier":"image","action":"deploy","reasons":["severity"],"via":["{container}"],"image":"{container}"}}],
+"exploitedNoFix":[{{"id":"CVE-2026-24","package":"libk","version":"1.0","severity":5.0,"image":"{container}","fixUnknown":false}},{{"id":"CVE-2026-25","package":"libm","version":"1.0","severity":4.0,"image":"cache","fixUnknown":true}}],
+"exposure":"known","severeNotExposed":[],
+"exposureEntries":[{{"name":"{container}","package":null,"kind":"container","exposed":true,"origin":"deduced","reason":null}},{{"name":"nginx","package":"nginx","kind":null,"exposed":true,"origin":"deduced","reason":null}}],
+"severeNoImageFix":[{{"id":"CVE-2026-23","package":"libx","version":"1.0","severity":9.4,"image":"cache","fix":"not-fixed","fixUnknown":true}},{{"id":"CVE-2026-22","package":"curl","version":"1.0","severity":9.3,"image":"{container}","fix":"not-fixed","fixUnknown":false}},{{"id":"CVE-2026-22","package":"libcurl","version":"1.0","severity":9.3,"image":"{container}","fix":"fixed","fixUnknown":false}},{{"id":"CVE-2026-21","package":"zlib","version":"1.0","severity":9.2,"image":"{container}","fix":"fixed","fixUnknown":false}}],
+"images":{{"declared":3,"scanned":2,"notScanned":[{{"name":"db","reason":"registry unreadable"}}],"mainNotScanned":[{{"name":"cache","reason":"scan failed"}}]}}}}"#
+    )
+}
+
+fn with_images(container: &str) -> Fixture {
+    let f = Fixture::new();
+    scanned(&f);
+    f.urgency(
+        "nixos",
+        "20261201T100000Z",
+        &predicate(&image_host(container), KEV),
+    );
+    f
+}
+
+#[test]
+fn no_fix_column_on_fleet() {
+    let f = with_images("web");
+    let r = row(&f.generate().read("index.html"), "skitarii");
+    let c = cells(&r);
+    assert_eq!(c[NO_FIX_COL], "3", "{r}");
+    assert_eq!(c[EXPLOITED_COL], "2", "{r}");
+    assert!(
+        r.contains("<a href=\"host/nixos/skitarii.html#no-image-fix\">3</a>"),
+        "{r}"
+    );
+    assert!(r.contains(" [1 image not scanned]"), "{r}");
+    // An export without the list: unknown, never 0.
+    let g = Fixture::new();
+    scanned(&g);
+    covered_urgency(&g);
+    let r = row(&g.generate().read("index.html"), "skitarii");
+    assert_eq!(cells(&r)[NO_FIX_COL], "?", "{r}");
+}
+
+#[test]
+fn no_fix_table_on_host() {
+    let p = with_images("web")
+        .generate()
+        .read("host/nixos/skitarii.html");
+    assert!(
+        p.contains("<h3 id=\"no-image-fix\">severe, no image fix (3)</h3>"),
+        "{p}"
+    );
+    let t = &p[p.find("<table id=\"no-image-fix-table\"").expect("table")..];
+    let t = &t[..t.find("</table>").unwrap()];
+    for h in ["severity", "CVE", "container", "package", "version", "fix"] {
+        assert!(t.contains(&format!(">{h}</th>")), "{h}: {t}");
+    }
+    let rows: Vec<&str> = t.split("<tr>").skip(2).collect();
+    assert!(
+        rows[0].contains("CVE-2026-23") && rows[0].contains("fix unknown"),
+        "{t}"
+    );
+    assert!(
+        rows[1].contains("CVE-2026-22") && rows[1].contains("no fix known"),
+        "{t}"
+    );
+    // CVE-2026-22 sits in two packages of one container: two rows, one in the figure.
+    assert_eq!(rows.len(), 4, "{t}");
+    assert!(
+        rows[2].contains("CVE-2026-22") && rows[2].contains("libcurl"),
+        "{t}"
+    );
+    assert!(
+        rows[3].contains("CVE-2026-21") && rows[3].contains("fix upstream"),
+        "{t}"
+    );
+    assert!(rows[0].contains("<td>cache</td>"), "{t}");
+}
+
+#[test]
+fn no_fix_without_images_scan_says_how_to_rescan() {
+    let f = Fixture::new();
+    scanned(&f);
+    covered_urgency(&f);
+    let p = f.generate().read("host/nixos/skitarii.html");
+    assert!(
+        p.contains("severe, no image fix: ? (images not scanned, rescan: tabularium cve skitarii)"),
+        "{p}"
+    );
+    assert!(!p.contains("id=\"no-image-fix\""), "{p}");
+}
+
+#[test]
+fn image_entry_shows_container() {
+    let p = with_images("web")
+        .generate()
+        .read("host/nixos/skitarii.html");
+    let u = &p[p.find("<table id=\"urgent-table\"").unwrap()..];
+    let u = &u[..u.find("</table>").unwrap()];
+    assert!(u.contains("web: openssl"), "{u}");
+    let e = &p[p.find("<table id=\"exploited-table\"").unwrap()..];
+    let e = &e[..e.find("</table>").unwrap()];
+    assert!(e.contains("cache: libm"), "{e}");
+    assert!(e.contains("KEV, fix unknown"), "{e}");
+    let x = &p[p.find("<table id=\"exposure-table\"").unwrap()..];
+    let x = &x[..x.find("</table>").unwrap()];
+    assert!(x.contains("container"), "{x}");
+}
+
+#[test]
+fn containers_sentence() {
+    let p = with_images("web")
+        .generate()
+        .read("host/nixos/skitarii.html");
+    assert!(
+        p.contains(
+            "<p>containers: 3 images, 2 scanned, 1 not scanned (db: registry unreadable)</p>"
+        ),
+        "{p}"
+    );
+    assert!(p.contains("<p>main: cache: scan failed</p>"), "{p}");
+    assert!(!p.contains("images declared, not scanned"), "{p}");
+}
+
+#[test]
+fn image_name_is_escaped() {
+    let p = with_images("<b>x")
+        .generate()
+        .read("host/nixos/skitarii.html");
+    assert!(p.contains("&lt;b&gt;x: openssl"), "{p}");
+    assert!(!p.contains("<b>x"), "{p}");
+}
+
+#[test]
+fn an_image_entry_never_marks_the_host_package() {
+    let f = Fixture::new();
+    scanned(&f);
+    // The host's openssl (KEV_ID) is fixed by nothing; the image web has the same CVE and package, urgent.
+    let image_urgent = entry(
+        KEV_ID,
+        "openssl",
+        "9.8",
+        r#","tier":"image","action":"deploy","reasons":["severity"],"via":["web"],"image":"web""#,
+    );
+    let image_exploited = entry(
+        KEV_ID,
+        "openssl",
+        "9.8",
+        r#","image":"web","fixUnknown":false"#,
+    );
+    let h = host_json(SCAN, "[]", "[]", &image_urgent, &image_exploited);
+    f.urgency("nixos", "20261201T100000Z", &predicate(&h, KEV));
+    let site = f.generate();
+    let cve = site.read(&format!("cve/{KEV_ID}.html"));
+    assert!(!cve.contains("[urgent]"), "{cve}");
+    assert!(!cve.contains("[exploited"), "{cve}");
+    let host = site.read("host/nixos/skitarii.html");
+    assert!(host.contains("web: openssl"), "{host}");
+    assert!(!host.contains("openssl <span class=\"warn\">"), "{host}");
+    let index = site.read("cve/index.html");
+    let r = list_row(&index, KEV_ID);
+    assert!(!r.contains("[urgent]") && !r.contains("[exploited"), "{r}");
+}
+
+#[test]
+fn no_image_scanned_makes_the_no_fix_figure_unknown() {
+    let h = image_host("web").replace(
+        r#""images":{"declared":3,"scanned":2,"notScanned":[{"name":"db","reason":"registry unreadable"}]"#,
+        r#""images":{"declared":3,"scanned":0,"notScanned":[{"name":"db","reason":"registry unreadable"}]"#,
+    );
+    assert!(h.contains(r#""scanned":0"#), "{h}");
+    let f = Fixture::new();
+    scanned(&f);
+    f.urgency("nixos", "20261201T100000Z", &predicate(&h, KEV));
+    let site = f.generate();
+    let r = row(&site.read("index.html"), "skitarii");
+    assert_eq!(cells(&r)[NO_FIX_COL], "?", "{r}");
+    let p = site.read("host/nixos/skitarii.html");
+    assert!(
+        p.contains("severe, no image fix: ? (no image scanned)"),
+        "{p}"
+    );
+    assert!(!p.contains("id=\"no-image-fix\""), "{p}");
 }

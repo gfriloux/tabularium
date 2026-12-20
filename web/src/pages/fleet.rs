@@ -6,12 +6,13 @@ use crate::html::{esc, page, table, when, Nav};
 use crate::model::*;
 use crate::view::*;
 
-const HEAD: [(&str, bool); 11] = [
+const HEAD: [(&str, bool); 12] = [
     ("host", false),
     ("deployed", false),
     ("behind main", false),
     ("urgent", true),
     ("severe, not exposed", true),
+    ("severe, no image fix", true),
     ("exploited, no fix", true),
     ("CVE", true),
     ("fixed by deploy", true),
@@ -139,6 +140,7 @@ fn row(repo: &Repo, host: &Host) -> Vec<String> {
     };
     let urgent = urgency_figure(&urgent_cell(repo, host), &href, "urgent");
     let severe = urgency_figure(&severe_cell(repo, host), &href, "severe");
+    let no_fix = urgency_figure(&no_fix_cell(repo, host), &href, "no-image-fix");
     let exploited = urgency_figure(&exploited_cell(repo, host), &href, "exploited");
     let current = figure(fig.current, false, "current");
     let (by_deploy, by_update) = if status == ScanStatus::Stale {
@@ -173,6 +175,7 @@ fn row(repo: &Repo, host: &Host) -> Vec<String> {
         behind_cell,
         urgent,
         severe,
+        no_fix,
         exploited,
         current,
         by_deploy,

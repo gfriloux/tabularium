@@ -8,14 +8,14 @@ def threshold: 9.0;
 def sev: if type == "number" then . else (tonumber? // null) end;
 # The usable entries of a list: objects with a string id and a string package. Anything else is ignored.
 def entries: [(. // [])[]? | select(type == "object" and (.id | type) == "string" and (.package | type) == "string")];
-# Identity of an entry.
-def key: "\(.id)\u0001\(.package)";
+# Identity of an entry: a package of the host and the same package in an image never merge.
+def key: "\(.id)\u0001\(.package)\u0001\(.image // "")";
 # A lookup object from a list of strings (membership in O(1)).
 def lookup: map(select(type == "string") | {(.): true}) | add // {};
 # Is the entry's id in the KEV set? Only exact CVE ids match.
 def in_kev($set): .id | type == "string" and startswith("CVE-") and $set[.] == true;
-# Severity high first, unknown last, then id and package.
-def by_severity: sort_by([-((.severity | sev) // -1), .id, .package]);
+# Severity high first, unknown last, then id, package and image (the host's first).
+def by_severity: sort_by([-((.severity | sev) // -1), .id, .package, (.image // "")]);
 # What an exposure object exposes: {<package>: [entry names]} (own package, then closure), null when unusable.
 # A package that an entry declares not exposed is not exposed as a dependency: the owner's word, with
 # its reason, wins over the closure. It stays exposed as the own package of another exposed entry.
@@ -29,17 +29,20 @@ def exposed_map:
                (.; .[$p] = ((.[$p] // []) + [$e.name] | unique)))
   else null end;
 # Is an exposure object incomplete: an entry that is not an object with a string name and a boolean
-# exposed, or an exposed entry without a string package or whose closure is not an array (its
-# dependencies are unknown)?
+# exposed, or an exposed service entry without a string package or whose closure is not an array (its
+# dependencies are unknown; a container has neither)?
 def exposure_incomplete:
   type == "object" and (.entries | type) == "array"
   and any(.entries[]; type != "object" or (.name | type) != "string" or (.exposed | type) != "boolean"
-                      or (.exposed and ((.package | type) != "string" or (.closure | type) != "array")));
+                      or (.exposed and .kind != "container"
+                          and ((.package | type) != "string" or (.closure | type) != "array")));
 # The usable entries of an exposure object, reduced to what the site shows; null when unusable.
 def exposure_entries:
   if type == "object" and (.entries | type) == "array" then
-    [.entries[] | select(type == "object" and (.name | type) == "string" and (.package | type) == "string")
-     | {name, package, exposed, origin, reason}]
+    [.entries[] | select(type == "object" and (.name | type) == "string"
+                         and ((.package | type) == "string" or .kind == "container"))
+     | {name, package: (if .kind == "container" then null else .package end), exposed, origin, reason,
+        kind: (if .kind == "container" then "container" else null end)}]
   else null end;
 # Why an entry is urgent: "severity" (on an exposed package when $map is not null), "KEV", both or none (a kernel entry: KEV only).
 def reasons($set; $map): [
@@ -64,6 +67,66 @@ def kernel_entries($c): [
   | select(.package == "linux" and ($kept[.id] | not))
   | . + {tier: "kernel", action: $a}
 ];
+# Is an image scanned, with a list of CVEs? Anything else claims nothing.
+def image_scanned: .status == "scanned" and (.cves | type) == "array";
+# The usable images of a list: objects with a string name.
+def named_images: [(if type == "array" then .[] else empty end) | select(type == "object" and (.name | type) == "string")];
+# Is the container $n exposed in a complete exposure object: true, false, or null when no container
+# entry names it (judged exposed by the rule). Matched by container name only: a correction on a package never reaches an image.
+def container_exposed($n):
+  [.entries[] | select(type == "object" and .kind == "container" and .name == $n and (.exposed | type) == "boolean")
+   | .exposed]
+  | if any(.[]; .) then true elif length > 0 then false else null end;
+# The CVEs of the deployed state's scanned images, each with its list: urgent, severeNotExposed,
+# exploitedNoFix, severeNoImageFix. $complete: is the deployed exposure usable and complete?
+# A CVE is fixed by the deploy when the container's deploy comparison lists it in `fixed`.
+def image_entries($c; $set; $complete):
+  ($c.comparisons.deploy | if type == "object" then .images else null end
+   | if type == "object" then . else {} end) as $cmp
+  | [($c.states.deployed.images | named_images)[] | select(image_scanned)
+     | .name as $n
+     | ($cmp[$n] | if type == "object" then . else null end) as $k
+     | (if $complete then $c.states.deployed.exposure | container_exposed($n) else null end) as $exposed
+     | ($k.fixed | entries | map("\(.id)\u0001\(.package)") | lookup) as $fixed
+     # Without comparison, or with main's image not scanned, nobody knows whether a fix exists.
+     | ($k == null or $k.status == "partial") as $fix_unknown
+     | (.cves | entries)[]
+     | {id, package, version, severity, image: $n} as $e
+     | ($e | in_kev($set)) as $kev
+     | (($e.severity | sev) >= threshold) as $severe
+     | if $fixed["\(.id)\u0001\(.package)"] then
+         ($severe and $exposed != false) as $by_severity
+         | if $kev or $by_severity then
+             {list: "urgent",
+              entry: ($e + {tier: "image", action: "deploy",
+                            reasons: [if $by_severity then "severity" else empty end,
+                                      if $kev then "KEV" else empty end],
+                            # Only a container known to be exposed is a path; unknown is judged exposed, without via.
+                            via: (if $by_severity and $exposed == true then [$n] else [] end)})}
+           elif $severe then {list: "severeNotExposed", entry: ($e + {tier: "image", action: "deploy"})}
+           else empty end
+       # A removed container: its CVEs are neither fixed nor waiting for a fix.
+       elif $k.status == "removed" then empty
+       elif $kev then {list: "exploitedNoFix", entry: ($e + {fixUnknown: $fix_unknown})}
+       # An exposure unknown is never treated as safe.
+       elif $severe and $exposed != false then
+         {list: "severeNoImageFix", entry: ($e + {fix, fixUnknown: $fix_unknown})}
+       else empty end];
+# The images of the deployed state: {declared, scanned, notScanned, mainNotScanned}; null when nothing
+# says how many there are. A scan made before images has only the count: none of them is scanned.
+def images_summary($c):
+  $c.states.deployed.images as $d
+  | ($c.states.deployed.exposure | if type == "object" then .images else null end) as $old
+  | if ($d | type) == "array" then
+      ($d | named_images) as $u
+      | [$u[] | select(image_scanned | not) | {name, reason}] as $ns
+      | ($ns | map(.name) | lookup) as $nsn
+      | {declared: ($d | length), scanned: ([$u[] | select(image_scanned)] | length), notScanned: $ns,
+         mainNotScanned: [($c.states.main | if type == "object" then .images else null end | named_images)[]
+                          | select((image_scanned | not) and ($nsn[.name] | not)) | {name, reason}]}
+    elif ($old | type) == "number" then {declared: $old, scanned: 0, notScanned: [], mainNotScanned: []}
+    else null end;
+
 # Names of the comparisons whose status satisfies the test.
 def comparisons_where($c; f): [("deploy", "update") as $a | select($c.comparisons[$a].status | f) | $a];
 
@@ -96,10 +159,13 @@ def host_urgency($x; $set; $now):
       | ($c.states.main.exposure | exposure_incomplete) as $mi
       | {deploy: $dm, update: $mm} as $maps
       | {deploy: ($dm != null and ($di | not)), update: ($mm != null and ($mi | not))} as $complete
-      | ([fixed_entries($c)[], kernel_entries($c)[]]
+      | image_entries($c; $set; $complete.deploy) as $img
+      | def image_list($l): [$img[] | select(.list == $l) | .entry];
+      ([fixed_entries($c)[], kernel_entries($c)[]]
         | map(. + {reasons: reasons($set; if $complete[.action] then $maps[.action] else null end)} | select(.reasons | length > 0)
               | . + {via: (if (.reasons | index("severity")) != null and $maps[.action] != null
                            then ($maps[.action][.package] // []) else [] end)})
+        | . + image_list("urgent")
         | unique_by(key) | by_severity) as $urgent
       | ($urgent | map({(key): true}) | add // {}) as $seen
       | {urgent: $urgent,
@@ -108,13 +174,18 @@ def host_urgency($x; $set; $now):
                                      and $maps[.action][.package] == null
                                      and (in_kev($set) | not) and ($seen[key] | not))
                             | {id, package, version, severity, tier, action}]
+                            + image_list("severeNotExposed")
                            | unique_by(key) | by_severity,
+         # Null for a scan made before images: nobody looked inside them.
+         severeNoImageFix: (if ($c.states.deployed.images | type) == "array"
+                            then image_list("severeNoImageFix") | unique_by(key) | by_severity else null end),
          exposure: (if $complete.deploy and $complete.update then "known" else "unknown" end),
          exposureEntries: ($c.states.deployed.exposure | exposure_entries),
-         images: ($c.states.deployed.exposure | if type == "object" and (.images | type) == "number" then .images else null end),
+         images: images_summary($c),
          exploitedNoFix: [($c.states.deployed.cves | entries)[]
                            | select(in_kev($set) and ($seen[key] | not))
                            | {id, package, version, severity}]
+                          + [image_list("exploitedNoFix")[] | select($seen[key] | not)]
                          | unique_by(key) | by_severity}
     end;
 
@@ -151,4 +222,20 @@ def scan_cell:
     + (if (.scanAgeDays // 0) > 7 then " [\(.scanAgeDays) d old]" else "" end) end;
 def severe_cell:
   if urgent_cell == "?" or (.exposure // "unknown") == "unknown" then "?" else "\(.severeNotExposed | length)" end;
-def images_marker: if (.images | type) == "number" and .images > 0 then " [\(.images) images not scanned]" else "" end;
+# Images declared and none read (--no-images, every image failed): no figure, never 0.
+def no_image_scanned:
+  (.images | type) == "object" and (.images.declared | type) == "number" and .images.declared > 0
+  and .images.scanned == 0;
+# One per CVE and container: an image carries a CVE once, however many of its packages name it.
+def no_fix_count: [.severeNoImageFix[] | [.image, .id]] | unique | length;
+def no_fix_cell:
+  if urgent_cell == "?" or .severeNoImageFix == null or (.exposure // "unknown") == "unknown"
+     or no_image_scanned then "?"
+  else "\(no_fix_count)" end;
+# Images of the deployed state not scanned; `images` is an object, or the count of an older export.
+def images_marker:
+  (if (.images | type) == "number" then .images
+   elif (.images | type) == "object" and (.images.declared | type) == "number" and (.images.scanned | type) == "number"
+   then .images.declared - .images.scanned
+   else 0 end) as $n
+  | if $n == 1 then " [1 image not scanned]" elif $n > 0 then " [\($n) images not scanned]" else "" end;

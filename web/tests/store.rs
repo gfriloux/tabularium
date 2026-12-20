@@ -228,3 +228,21 @@ fn two_repositories_may_share_a_host_name() {
     assert_eq!(names, ["infra", "nixos"]);
     assert!(s.repos.iter().all(|r| r.hosts.len() == 1));
 }
+
+#[test]
+fn store_reads_numeric_images() {
+    let f = Fixture::new();
+    f.record("nixos", "skitarii", "20261107T213427Z", C, S);
+    f.urgency(
+        "nixos",
+        "20261201T100000Z",
+        r#"{"generatedAt":"2026-12-01T10:00:00Z","rule":{"kev":null},"hosts":{"skitarii":{"images":6},"web":{"images":{"declared":3,"scanned":2,"notScanned":[{"name":"db","reason":"x"}],"mainNotScanned":[]}}}}"#,
+    );
+    let s = load(f.store());
+    let u = s.repos[0].urgency.as_ref().unwrap();
+    let old = u.hosts["skitarii"].images.as_ref().unwrap();
+    assert_eq!((old.declared, old.scanned), (6, 0));
+    let new = u.hosts["web"].images.as_ref().unwrap();
+    assert_eq!((new.declared, new.scanned), (3, 2));
+    assert_eq!(new.not_scanned, [("db".to_string(), "x".to_string())]);
+}
