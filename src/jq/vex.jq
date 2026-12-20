@@ -26,8 +26,10 @@ def vex_statements($host; $today):
     try ((. + "T00:00:00Z" | fromdateiso8601 | todate)[0:10] == .) catch false;
   def iri: type == "object" and (.["@id"] | type == "string");
   # Input: a product. The container it names ([null]: the host), [] when it is not one of this host's.
+  # The IRI is vex_product's, spelled out: jq 1.8.2 aborts when a function of a module reached through
+  # another module (status.jq → urgency → vex) calls a function of its own module.
   def place:
-    vex_product($host; null) as $h
+    ("https://github.com/gfriloux/tabularium/products/host/" + $host) as $h
     | .["@id"] as $id
     | if $id == $h then [null]
       elif ($id | startswith($h + "/container/")) and ($id | length) > ($h + "/container/" | length)
