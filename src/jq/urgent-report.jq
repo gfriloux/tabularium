@@ -48,7 +48,9 @@ def entry_text: "\(severity_text)  \(.id | clean)  \(.package | clean) \(.versio
          (if $h.exposureEntries == null then empty
           elif $h.exposureEntries == [] and $h.exposure != "known" then "exposure:"
           else {entries: $h.exposureEntries} | exposure_lines end),
-         (if ($h.images | type) == "number" and $h.images > 0 then "containers: \($h.images) images declared, not scanned" else empty end)
+         (if ($h.images | type) == "object" and ($h.images.declared | type) == "number" and $h.images.declared > 0
+             and $h.images.scanned == 0
+          then "containers: \($h.images.declared) images declared, not scanned" else empty end)
        end),
       "",
       $kev_line

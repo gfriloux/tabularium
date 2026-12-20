@@ -454,8 +454,20 @@ fn host_urgency(v: &Value) -> HostUrgency {
             .get("exposureEntries")
             .and_then(Value::as_array)
             .map(|a| a.iter().filter_map(exposure_entry).collect()),
-        images: v.get("images").and_then(Value::as_u64),
+        images: images_not_scanned(v.get("images")),
     }
+}
+
+/// Images of the deployed state not scanned: the count of an older export, or
+/// `declared - scanned` of `{declared, scanned, …}`.
+fn images_not_scanned(v: Option<&Value>) -> Option<u64> {
+    let v = v?;
+    if let Some(n) = v.as_u64() {
+        return Some(n);
+    }
+    let declared = v.get("declared").and_then(Value::as_u64)?;
+    let scanned = v.get("scanned").and_then(Value::as_u64)?;
+    declared.checked_sub(scanned)
 }
 
 fn urgent_entry(v: &Value) -> Option<UrgentEntry> {
