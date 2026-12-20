@@ -39,7 +39,7 @@ def vex_statements($host; $today):
     then [.["@id"][12:]] else [] end;
   def subcomponents: .subcomponents | if . == null then [] else . end;
   . as $doc
-  | ($doc.timestamp | if type == "string" then . else "" end) as $doc_ts
+  | ($doc.timestamp | if type == "string" and . != "" then . else "" end) as $doc_ts
   | def judge($s):
       if ($s | type) != "object" then {invalid: {vulnerability: null, why: "unknown status"}}
       elif $s.status == "affected" or $s.status == "fixed" then {ignored: true}
@@ -54,7 +54,7 @@ def vex_statements($host; $today):
                 else {d: .d, r: (.r | sub("^\\s+"; "") | sub("\\s+$"; ""))}
                      | if .r != "" and (.d | real_date) then . else null end end) as $later
         | (if $s.status == "not_affected" then
-             if (labels | index($s.justification)) == null then "unknown justification" else null end
+             if ($s.justification | type) != "string" or (labels | index([$s.justification])) == null then "unknown justification" else null end
            elif $s.status == "under_investigation" then
              if $later == null then "no review date" else null end
            else "unknown status" end) as $why
@@ -75,7 +75,7 @@ def vex_statements($host; $today):
                   reason: (if $s.status == "not_affected" then $notes else $later.r end),
                   reviewBy: (if $s.status == "not_affected" then null else $later.d end),
                   expired: ($s.status == "under_investigation" and $today > $later.d),
-                  timestamp: ($s.timestamp | if type == "string" then . else $doc_ts end),
+                  timestamp: ($s.timestamp | if type == "string" and . != "" then . else $doc_ts end),
                   places: ([$products[] | place[0]] | unique),
                   packages: (if all($products[]; (.subcomponents // []) | length > 0)
                              then [$products[] | subcomponents[] | package[0]] | unique

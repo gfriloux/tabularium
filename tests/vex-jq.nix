@@ -43,6 +43,18 @@ in {
   later_not_a_date = check "vex-later-not-a-date" (one ''"status": "under_investigation", "status_notes": "review by 2027-02-30: x"'') (invalidOf "no review date");
   later_not_string = check "vex-later-not-string" (one ''"status": "under_investigation", "status_notes": 4'') (invalidOf "no review date");
 
+  array_justification = check "vex-array-justification" (one ''"status": "not_affected", "justification": ["component_not_present", "vulnerable_code_not_present"]'') (invalidOf "unknown justification");
+  array_justification_single = check "vex-array-justification-single" (one ''"status": "not_affected", "justification": ["component_not_present"]'') (invalidOf "unknown justification");
+  timestamp_empty =
+    check "vex-timestamp-empty" (one ''"status": "not_affected", "justification": "component_not_present", "timestamp": ""'')
+    ''vex_statements("skitarii"; "2027-01-01").statements[0].timestamp == "2026-12-01T00:00:00Z"'';
+  timestamp_not_string =
+    check "vex-timestamp-not-string" (one ''"status": "not_affected", "justification": "component_not_present", "timestamp": 5'')
+    ''vex_statements("skitarii"; "2027-01-01").statements[0].timestamp == "2026-12-01T00:00:00Z"'';
+  timestamp_document_empty =
+    check "vex-timestamp-document-empty" ''{"@context": "https://openvex.dev/ns/v0.2.0", "timestamp": "", "statements": [${stmt ''"status": "not_affected", "justification": "component_not_present", "timestamp": 5''}]}''
+    ''vex_statements("skitarii"; "2027-01-01").statements[0].timestamp == ""'';
+
   unknown_status = check "vex-unknown-status" (one ''"status": "maybe"'') (invalidOf "unknown status");
   no_status = check "vex-no-status" (one ''"note": 1'') (invalidOf "unknown status");
 
