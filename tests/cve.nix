@@ -47,10 +47,11 @@
       # patched <basename> <cve> <package>: a log line of vulnxscan's patch detection.
       patched() { echo "INFO     $2 for '$3' is patched with: ['/nix/store/x-$2.patch']" >>$FAKE_VULNX/$1.log; }
       important() { echo "$2" >$FAKE_NIX_IMPORTANT/$1.json; }
-      # exposure <basename> <deduced JSON list> [corrections JSON list] [images] [containers JSON list]: what exposure.nix returns.
+      # exposure <basename> <deduced JSON list> [corrections JSON list] [images] [containers JSON list]
+      # [platform JSON]: what exposure.nix returns.
       exposure() {
-        printf '{"deduced":%s,"corrections":%s,"images":%s,"containers":%s,"platform":"x86_64-linux"}' \
-          "$2" "''${3:-[]}" "''${4:-0}" "''${5:-[]}" >$FAKE_NIX_EXPOSURE/$1.json
+        printf '{"deduced":%s,"corrections":%s,"images":%s,"containers":%s,"platform":%s}' \
+          "$2" "''${3:-[]}" "''${4:-0}" "''${5:-[]}" "''${6:-\"x86_64-linux\"}" >$FAKE_NIX_EXPOSURE/$1.json
       }
       # closure <basename> <paths…>: what `nix path-info -r` prints for that path.
       closure() {
@@ -488,7 +489,8 @@ in {
         and .warnings == []
     ' $export_file
     jq -e '.predicate.states.main | .images == [] and .imagesDb == null' $export_file
-    test -f $TABULARIUM_STORE/.images/${hx}.cdx.json
+    # Keyed by digest and platform: a digest may be a multi-arch index.
+    test -f $TABULARIUM_STORE/.images/${hx}.linux_amd64.cdx.json
   '';
 
   # The inventory of a pinned image is read once, then cached by digest.
@@ -670,17 +672,18 @@ in {
     ${deployedThenMain}
     vulnx ${D}
     vulnx ${M}
-    exposure ${D} '[]' '[]' 3 '[${ctr "a" "example.org/a:1" "false"},${ctr "b" "example.org/b:1" "false"},${ctr "c" "example.org/c:1" "false"}]'
+    # Six distinct images in deployed: more than the four grype jobs at a time.
+    exposure ${D} '[]' '[]' 6 '[${ctr "a" "example.org/a:1" "false"},${ctr "b" "example.org/b:1" "false"},${ctr "c" "example.org/c:1" "false"},${ctr "f" "example.org/f:1" "false"},${ctr "g" "example.org/g:1" "false"},${ctr "h" "example.org/h:1" "false"}]'
     exposure ${M} '[]' '[]' 2 '[${ctr "d" "example.org/d:1" "false"},${ctr "e" "example.org/e:1" "false"}]'
-    for x in a b c d e; do
+    for x in a b c d e f g h; do
       syft_fixture example.org/$x:1 img$x
       grype_fixture img$x '[${match}]'
     done
     tabularium cve clochette >stdout
-    test "$(grep -c 'sbom:' $TMPDIR/grype.log)" -eq 5
+    test "$(grep -c 'sbom:' $TMPDIR/grype.log)" -eq 8
     test "$(grep -cx 'db update' $TMPDIR/grype.log)" -eq 2
     jq -e '[.predicate.states.deployed.images[], .predicate.states.main.images[]]
-      | length == 5 and all(.status == "scanned")' $export_file
+      | length == 8 and all(.status == "scanned" and .cves == [${scannedCve}])' $export_file
     rm $TMPDIR/grype.log
     TABULARIUM_NOW=20261108T130000Z tabularium cve clochette --no-images >stdout
     test ! -e $TMPDIR/grype.log
@@ -711,5 +714,60 @@ in {
     export SYFT_REGISTRY_AUTH_TOKEN=x GRYPE_REGISTRY_AUTH_TOKEN=x
     tabularium cve clochette >stdout
     jq -e '.predicate.states.deployed.images[0].status == "scanned"' $export_file
+  '';
+
+  # A host whose platform does not evaluate: scanned without --platform, cached as "any".
+  cve_images_platform_null = mkCve "cve-images-platform-null" ''
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    exposure ${D} '[]' '[]' 1 '[${ctr "web" img "false"}]' null
+    exposure ${M} '[]' '[]' 0 '[]' null
+    syft_fixture ${img} webimg
+    grype_fixture webimg '[${match}]'
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.deployed.images[0].status == "scanned"' $export_file
+    absent '--platform' $TMPDIR/syft.log
+    test -f $TABULARIUM_STORE/.images/${hx}.any.cdx.json
+  '';
+
+  # What syft wrote is not an inventory: not scanned, nothing cached.
+  cve_images_not_cyclonedx = mkCve "cve-images-not-cyclonedx" ''
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    exposure ${D} '[]' '[]' 1 '[${ctr "web" img "false"}]'
+    echo '{}' >$FAKE_SYFT/$(printf '%s' '${img}' | tr -c 'A-Za-z0-9._-' '_').cdx.json
+    tabularium cve clochette >stdout 2>err
+    jq -e '.predicate.states.deployed.images[0] | .status == "not scanned" and .reason == "registry unreadable"' $export_file
+    grep -q '^deployed: web: syft: not a CycloneDX inventory' err
+    test -z "$(ls -A $TABULARIUM_STORE/.images)"
+  '';
+
+  # The cache cannot be written (here a directory holds its name): scanned all the same, and said.
+  cve_images_cache_unwritable = mkCve "cve-images-cache-unwritable" ''
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    exposure ${D} '[]' '[]' 1 '[${ctr "web" img "false"}]'
+    syft_fixture ${img} webimg
+    grype_fixture webimg '[${match}]'
+    mkdir -p $TABULARIUM_STORE/.images/${hx}.linux_amd64.cdx.json
+    tabularium cve clochette >stdout 2>err
+    jq -e '.predicate.states.deployed.images[0] | .status == "scanned" and .cves == [${scannedCve}]' $export_file
+    grep -q '^tabularium: inventory not cached: ' err
+    test -z "$(find $TABULARIUM_STORE/.images -name '.new.*')"
+  '';
+
+  # Container names and tool output are printed without their control characters.
+  cve_images_control_characters = mkCve "cve-images-control-characters" ''
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    exposure ${D} '[]' '[]' 1 '[${ctr ''w\u001beb'' ''example.org/w\u001b:1'' "false"}]'
+    tabularium cve clochette >stdout 2>err
+    jq -e '.predicate.states.deployed.images[0].reason == "registry unreadable"' $export_file
+    grep -qF 'deployed: w?eb: fake syft: no fixture for example.org/w?:1' err
+    if grep -q $'\x1b' err; then exit 1; fi
   '';
 }

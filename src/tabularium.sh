@@ -484,7 +484,7 @@ cve_exposure() {
 cve_images() {
   # grype reads its whole database (GBs) at each start: scans run side by side.
   local IMAGES_JOBS=4
-  local state=$1 cache_dir dir platform n i j cname image digest pinned built cache tmp key result f line db=null running=0
+  local state=$1 cache_dir dir platform n i j cname image digest pinned built cache tmp key result f line lnerr pkey db=null running=0
   cache_dir=${TABULARIUM_STORE:-$HOME/.tabularium}/.images
   echo null >"$TABULARIUM_IMAGES_DB_FILE"
   if jq -e '. == null' "$TABULARIUM_CONTAINERS_FILE" >/dev/null; then
@@ -495,6 +495,9 @@ cve_images() {
   platform=$(jq -r -L "$TABULARIUM_JQ" 'include "images"; .platform | oci_platform // empty' "$TABULARIUM_CONTAINERS_FILE")
   local platform_args=()
   [ -z "$platform" ] || platform_args=(--platform "$platform")
+  # A digest is often a multi-arch index: the inventory depends on the platform asked.
+  pkey=${platform:-any}
+  pkey=${pkey//\//_}
   n=$(jq '.containers | length' "$TABULARIUM_CONTAINERS_FILE")
 
   # Pass 1, one syft at a time (it talks to registries): each container ends with
@@ -518,21 +521,30 @@ cve_images() {
       cp "$TABULARIUM_IMAGES_RUN/${digest#sha256:}.json" "$dir/$i.result.json"
     elif [ "$pinned" = true ]; then
       # A digest always names the same image: its inventory is read once, for the whole store.
-      cache=$cache_dir/${digest#sha256:}.cdx.json
-      if [ ! -f "$cache" ]; then
-        mkdir -p "$cache_dir"
-        tmp=$(mktemp "$cache_dir/.new.XXXXXX")
-        if env -i -C "$dir" "${TABULARIUM_IMAGES_ENV[@]}" syft "registry:$image" "${platform_args[@]}" -q \
-          -o "cyclonedx-json=$tmp" </dev/null >/dev/null 2>"$dir/$i.err"; then
-          # Another run may have written it meanwhile: same digest, same content.
-          ln "$tmp" "$cache" 2>/dev/null || true
-        fi
-        rm -f "$tmp"
-      fi
+      cache=$cache_dir/${digest#sha256:}.$pkey.cdx.json
       if [ -f "$cache" ]; then
         printf '%s\n' "$cache" >"$dir/$i.inv"
       else
-        echo '{"status":"not scanned","reason":"registry unreadable","cves":null}' >"$dir/$i.result.json"
+        mkdir -p "$cache_dir"
+        tmp=$(mktemp "$cache_dir/.new.XXXXXX")
+        if ! env -i -C "$dir" "${TABULARIUM_IMAGES_ENV[@]}" syft "registry:$image" "${platform_args[@]}" -q \
+          -o "cyclonedx-json=$tmp" </dev/null >/dev/null 2>"$dir/$i.err"; then
+          echo '{"status":"not scanned","reason":"registry unreadable","cves":null}' >"$dir/$i.result.json"
+        elif ! jq -e '.bomFormat == "CycloneDX"' "$tmp" >/dev/null 2>&1; then
+          # Never cached: a cached file is never recomputed.
+          echo "syft: not a CycloneDX inventory" >>"$dir/$i.err"
+          echo '{"status":"not scanned","reason":"registry unreadable","cves":null}' >"$dir/$i.result.json"
+        elif ln -T "$tmp" "$cache" 2>"$dir/$i.ln" || [ -f "$cache" ]; then
+          # Another run may have written it meanwhile: same digest and platform, same content.
+          printf '%s\n' "$cache" >"$dir/$i.inv"
+        else
+          # Not cached, still scanned: the inventory of this run is good.
+          lnerr=$(tr -d '\n' <"$dir/$i.ln" | LC_ALL=C tr '\000-\037\177' '?')
+          echo "tabularium: inventory not cached: $lnerr" >&2
+          mv "$tmp" "$dir/$i.cdx.json"
+          printf '%s\n' "$dir/$i.cdx.json" >"$dir/$i.inv"
+        fi
+        rm -f "$tmp"
       fi
     else
       # A tag may name another image tomorrow: never cached; the digest is today's.
@@ -570,11 +582,12 @@ cve_images() {
     # One download of the database, not one per job. Not fatal: grype works with the
     # database it has; without any, the scans fail as "scan failed".
     if ! env -i -C "$dir" "${TABULARIUM_IMAGES_ENV[@]}" grype db update -q </dev/null >/dev/null 2>"$dir/db.err"; then
-      tail -n 20 "$dir/db.err" | while IFS= read -r f; do printf '%s: grype db update: %s\n' "$state" "$f"; done >&2
+      tail -n 20 "$dir/db.err" | LC_ALL=C tr '\000-\011\013-\037\177' '?' |
+        while IFS= read -r f; do printf '%s: grype db update: %s\n' "$state" "$f"; done >&2
     fi
     for j in "${jobs[@]}"; do
       if [ "$running" -ge "$IMAGES_JOBS" ]; then
-        wait -n
+        wait -n || true
         running=$((running - 1))
       fi
       (
@@ -600,11 +613,12 @@ cve_images() {
   for ((i = 0; i < n; i++)); do
     result=$dir/$i.result.json
     [ ! -f "$dir/$i.job" ] || result=$dir/$(cat "$dir/$i.job").result.json
-    cname=$(jq -r '.name' "$dir/$i.container.json")
+    # Names and tool output reach a terminal: control characters become "?".
+    cname=$(jq -r -L "$TABULARIUM_JQ" 'include "text"; .name | clean' "$dir/$i.container.json")
     if jq -e '.status != "scanned"' "$result" >/dev/null; then
       for f in "$dir/$i.err" "$dir/$i.grype.err"; do
         [ -s "$f" ] || continue
-        tail -n 20 "$f" | while IFS= read -r line; do printf '%s: %s: %s\n' "$state" "$cname" "$line"; done >&2
+        tail -n 20 "$f" | LC_ALL=C tr '\000-\011\013-\037\177' '?' | while IFS= read -r line; do printf '%s: %s: %s\n' "$state" "$cname" "$line"; done >&2
       done
     fi
     # Each digest is scanned once per run, whatever container or state names it.
@@ -777,7 +791,7 @@ cve() {
     "SYFT_CACHE_DIR=$work/syft" "DOCKER_CONFIG=$work/docker"
     "REGISTRY_AUTH_FILE=$work/docker/auth.json" "XDG_RUNTIME_DIR=$work/runtime")
   local v
-  for v in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy SSL_CERT_FILE NIX_SSL_CERT_FILE; do
+  for v in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy SSL_CERT_FILE SSL_CERT_DIR NIX_SSL_CERT_FILE; do
     [ -z "${!v+x}" ] || TABULARIUM_IMAGES_ENV+=("$v=${!v}")
   done
   TABULARIUM_CORRECTIONS_COMMIT=$main

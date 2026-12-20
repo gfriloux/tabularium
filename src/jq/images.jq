@@ -7,9 +7,11 @@ def image_ref:
   (capture("@(?<d>sha256:[0-9a-f]{64})\\z") // null) as $c
   | {digest: ($c.d // null), pinned: ($c != null)};
 
-# Nix system → OCI platform; null when there is no obvious one.
+# Nix system → OCI platform; null when there is no obvious one (an unknown system,
+# or no string at all: a host whose platform does not evaluate).
 def oci_platform:
-  {"x86_64-linux": "linux/amd64", "aarch64-linux": "linux/arm64"}[.] // null;
+  if type == "string" then {"x86_64-linux": "linux/amd64", "aarch64-linux": "linux/arm64"}[.] // null
+  else null end;
 
 # Input: grype's JSON report. One entry per (id, package, version); the id is the
 # CVE when grype names a GHSA or a distribution advisory, the score the highest

@@ -24,6 +24,9 @@ in {
 
   platform_known = check "platform-known" (str ["x86_64-linux" "aarch64-linux"]) ''map(oci_platform) == ["linux/amd64", "linux/arm64"]'';
   platform_other = check "platform-other" (str "riscv64-linux") ''oci_platform == null'';
+  # A host whose platform does not evaluate: null, never an error that stops `cve`.
+  platform_null = check "platform-null" "null" ''oci_platform == null'';
+  platform_not_string = check "platform-not-string" (str [3 {system = "x86_64-linux";} true]) ''map(oci_platform) == [null, null, null]'';
 
   # Two matches of one CVE on one artifact: one entry, the highest score of both.
   grype_reduced =
