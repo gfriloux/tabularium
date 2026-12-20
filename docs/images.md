@@ -77,7 +77,21 @@ stderr. Scans run 4 at a time, auto-update off.
 | Pinned image already scanned in the run | nothing | 0 |
 | Tag-only image already scanned in the run | syft again (the digest is only known from the registry), no grype when the digest is the same | syft time |
 
-Measured on the largest host: to fill (Task 9)
+Measured on a host with 9 images, all pinned (2026-12-20, workstation, `cve` with builds):
+
+| Run | Total | `deployed` state | `main` | `update` | Memory peak |
+|---|---|---|---|---|---|
+| First (database download, 9 inventories) | 35 min 00 s | 26 min 24 s | 3 min 53 s | 3 min 30 s | 962 MiB |
+| Second (inventories cached, database current) | 17 min 40 s | 10 min 20 s | 3 min 39 s | 3 min 27 s | 735 MiB |
+
+| Figure | Value |
+|---|---|
+| Images, each later run | about 6 min 30 s (3 batches of grype) |
+| Images, first run only | about 16 min more (database, syft) |
+| `.images` | 6.5 MiB |
+| `.grype` | 4.1 GiB (1.2 GiB on a compressing filesystem) |
+
+Nothing is printed while the images of a state are read.
 
 ## What the commands show
 
