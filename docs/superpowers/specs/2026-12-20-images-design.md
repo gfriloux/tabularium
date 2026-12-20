@@ -1,6 +1,7 @@
 # Container images in the urgency rule — design
 
-Status: draft, to be approved by the owner. Piece B of
+Status: approved by the owner (2026-12-20), built; amended where the build
+taught something (section "Amended while building"). Piece B of
 `docs/superpowers/specs/2026-12-15-exposure-design.md` (A exposure, done;
 B this document; C exceptions on one CVE, to come).
 
@@ -62,7 +63,7 @@ with the rule and the exposure of piece A.
 | Results | in the `cve` export, per state | a second export |
 | `deployed → main` | the mechanics of packages: an image merged by Renovate and not deployed is "fixed by deploy" | between two exports |
 | `urgent` | reads one export | reconciles two exports, each with its date: twice the stale cases |
-| Cost | `cve` is longer: 1 to 2 min per new image, seconds afterwards | `cve` unchanged |
+| Cost | `cve` is longer: syft once per new image, grype at every run (about 2 min per batch of 4 images) | `cve` unchanged |
 
 **Owner picked A.** Images are part of a host's state as its packages are.
 Rejected: vulnxscan on images (it reads Nix store paths only).
@@ -73,7 +74,7 @@ Rejected: vulnxscan on images (it reads Nix store paths only).
 |---|---|
 | syft, read from the registry, no Docker daemon | 77 s, 387 libraries |
 | grype on that inventory | 12 CVEs (9 high, 3 medium), each with a fix known upstream |
-| grype database | 1.2 GB, one public download |
+| grype database | 1.2 GB, one public download; 4.3 GB on disk, read whole at each start of grype (about 2 min) |
 
 - 17 of the fleet's 18 images are pinned by digest (`tag@sha256:…`), one by
   tag alone.
@@ -110,11 +111,11 @@ Per state, the `cve` export gains `images`, next to `exposure`:
 | Fact | From |
 |---|---|
 | `digest` | the `@sha256:…` of the image string; without one, the digest the registry gives for the tag at scan time (`pinned: false`) |
-| Inventory | `syft registry:<image>`, CycloneDX, cached by digest in `$TABULARIUM_STORE/.images/<digest>.cdx.json`, shared by every host and repository; written once, never recomputed (delete to recompute) |
-| `cves` | `grype sbom:<inventory>`, at each `cve` run; each distinct digest is scanned once per run |
+| Inventory | `syft registry:<image>`, CycloneDX, cached by digest and platform in `$TABULARIUM_STORE/.images/<hex>.<platform>.cdx.json`, shared by every host and repository; written once, never recomputed (delete to recompute) |
+| `cves` | `grype sbom:<inventory>`, at each `cve` run; each distinct digest is scanned once per run, 4 at a time |
 | `severity` | the highest CVSS base score grype gives for the vulnerability, as a string like the package entries; null when it gives none |
 | `fix` | grype's fix state: a fix exists upstream of the image, or not |
-| grype database | `$TABULARIUM_STORE/.grype/`, refreshed by grype (public download); its date goes in the export |
+| grype database | `$TABULARIUM_STORE/.grype/`, refreshed once per run (`grype db update`, public download); its date goes in the export |
 
 - `status`: `scanned`; `not scanned` with a `reason` (`built by Nix`,
   `registry unreadable`, `scan failed`, `skipped`). `cves` is null unless
@@ -128,7 +129,7 @@ Per state, the `cve` export gains `images`, next to `exposure`:
 - A failing image never fails `cve`: the export is written, exit 0, the last
   lines of the tool's error on stderr (as vulnxscan today), never in the
   export.
-- An image that is not pinned makes the comparison `degraded`: the tag may
+- An image that is not pinned makes the `deployed → main` comparison `degraded`: the tag may
   name another image on the host.
 - The cve predicate type stays `v0.1`; `images` is a new, optional field.
 - syft and grype come from this flake's nixpkgs, as runtime inputs.
@@ -253,6 +254,20 @@ as not scanned, as today.
 | `main`'s image not scanned | the deployed CVEs stay listed, `fix unknown` | dropping them would hide a KEV entry behind a registry hiccup |
 | `degraded` only when one side is scanned | both sides unscanned: marker only | else a host with an image built by Nix is `degraded` for ever |
 | Images do not make exit 11 | marker only, as piece A | a registry down must not turn the fleet unknown |
+
+## Amended while building
+
+| Topic | Built | Why |
+|---|---|---|
+| Inventory cache | keyed by digest and platform | a pinned digest is often a multi-arch index |
+| grype | one database update per run, scans 4 at a time, auto-update off for the scans | grype reads its 4.3 GB database at each start; both sides of a comparison use the same database |
+| Environment of syft and grype | emptied (`env -i`), a HOME inside the run | no registry credential is read, even one present on the machine |
+| `update` state | `images` null, never scanned | `main → update` does not touch images |
+| Not pinned | never cached; degrades `deployed → main` only | `main → update` compares no image |
+| Container with an unknown exposure | judged as exposed | unknown is never treated as safe |
+| `severe, no image fix` when no image is scanned | `?`, not `0` | nothing was read |
+| Images line of a comparison | `, not compared: <names>` | no `0` for containers nobody compared |
+| Platform | falls back to the system's `pkgs` | hosts that do not set `nixpkgs.hostPlatform` |
 
 ## Left to the builder
 
