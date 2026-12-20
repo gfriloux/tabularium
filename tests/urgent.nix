@@ -48,7 +48,7 @@
       }
       # image_scan [<package of CVE-2026-20>]: skitarii scanned with three containers. web and cache are scanned, db is
       # not (registry unreadable), cache is not scanned on main (scan failed: its comparison is partial). CVEs of web:
-      # 20 fixed by the deploy (9.8), 21 and 22 remaining and severe (22 in two packages, one with a fix upstream),
+      # 20 fixed by the deploy (9.8), 21 and 22 remaining and severe (22 in three packages: one with a fix upstream, one wont-fix),
       # 24 in KEV, 26 severe and `wont-fix` (libw); of cache:
       # 23 severe, 25 in KEV, both without a known fix; of old (scanned, same on main): 27 severe and `wont-fix`.
       image_scan() {
@@ -62,7 +62,7 @@
             {name: "cache", kind: "container", exposed: true, origin: "deduced", reason: null}]} as $x
           | {deployed: {status: "scanned", toplevel: $t, exposure: $x, images: [
                img("web"; [e("CVE-2026-20"; $wp; "9.8"; "fixed"), e("CVE-2026-21"; "zlib"; "9.2"; "fixed"),
-                           e("CVE-2026-22"; "curl"; "9.3"; "not-fixed"), e("CVE-2026-22"; "libcurl"; "9.3"; "fixed"),
+                           e("CVE-2026-22"; "curl"; "9.3"; "not-fixed"), e("CVE-2026-22"; "libcurl"; "9.3"; "fixed"), e("CVE-2026-22"; "libv"; "9.3"; "wont-fix"),
                            e("CVE-2026-24"; "libk"; "5.0"; "not-fixed"),
                            e("CVE-2026-26"; "libw"; "9.6"; "wont-fix")]),
                img("old"; [e("CVE-2026-27"; "liby"; "9.7"; "wont-fix")]),
@@ -701,7 +701,7 @@ in {
     grep -Fxq '  old: 0 (1 will not fix)' stdout
     absent 'CVE-2026-26' stdout
     absent 'CVE-2026-27' stdout
-    grep -Fxq '    9.3  CVE-2026-22  curl 1 (no fix known), libcurl 1 (fix upstream)' stdout
+    grep -Fxq '    9.3  CVE-2026-22  curl 1 (no fix known), libcurl 1 (fix upstream), libv 1 (will not fix)' stdout
     grep -Fxq '    9.2  CVE-2026-21  zlib 1  fix upstream' stdout
     grep -Fxq 'exploited, no fix (2):' stdout
     grep -Fxq '  5.0  CVE-2026-24  web: libk 1  KEV' stdout
@@ -710,8 +710,18 @@ in {
     b=$(grep -n '^severe, no image fix' stdout | cut -d: -f1)
     c=$(grep -n '^exploited, no fix' stdout | cut -d: -f1)
     [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ]
-    jq -e '.predicate.hosts.skitarii | (.severeNoImageFix | length) == 6 and .images.declared == 4' \
+    jq -e '.predicate.hosts.skitarii | (.severeNoImageFix | length) == 7 and .images.declared == 4' \
       $st/urgency/20261109T120000Z.json
+  '';
+
+  urgent_host_no_wont_fix = mkUrgent "urgent-host-no-wont-fix" ''
+    image_scan
+    f=$(echo $st/cve/skitarii/*.json)
+    jq -c '.predicate.states.deployed.images |= map(if .cves == null then . else .cves |= map(select(.fix != "wont-fix")) end)' $f >$f.new
+    mv $f.new $f
+    run urgent skitarii
+    grep -Fxq 'severe, no image fix (3):' stdout
+    absent 'will not fix' stdout
   '';
 
   urgent_host_containers_line = mkUrgent "urgent-host-containers-line" ''

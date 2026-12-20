@@ -164,12 +164,34 @@ pub fn severe_cell(repo: &Repo, host: &Host) -> String {
     }
 }
 
-/// One per CVE and container, as `no_fix_count` in `urgency.jq`.
+/// The (container, CVE) pairs of `severe, no image fix` whose every entry the distribution will not fix, as `wont_fix_groups` in `urgency.jq`.
+fn wont_fix_groups(list: &[UrgentEntry]) -> std::collections::BTreeSet<(Option<&str>, &str)> {
+    let mut groups: std::collections::BTreeMap<(Option<&str>, &str), bool> = Default::default();
+    for e in list {
+        let wont = e.fix.as_deref() == Some("wont-fix") && !e.fix_unknown;
+        let all = groups
+            .entry((e.image.as_deref(), e.id.as_str()))
+            .or_insert(true);
+        *all &= wont;
+    }
+    groups
+        .into_iter()
+        .filter_map(|(k, all)| all.then_some(k))
+        .collect()
+}
+
+/// CVEs the distribution will not fix, counted apart, as `wont_fix_count` in `urgency.jq`.
+pub fn wont_fix_count(list: &[UrgentEntry]) -> usize {
+    wont_fix_groups(list).len()
+}
+
+/// One per CVE and container, without the ones the distribution will not fix, as `no_fix_count` in `urgency.jq`.
 pub fn no_fix_count(list: &[UrgentEntry]) -> usize {
     list.iter()
         .map(|e| (e.image.as_deref(), e.id.as_str()))
         .collect::<std::collections::BTreeSet<_>>()
         .len()
+        - wont_fix_count(list)
 }
 
 /// The `severe, no image fix` cell as text, the one of `no_fix_cell` in `urgency.jq`.

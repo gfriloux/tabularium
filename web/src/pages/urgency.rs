@@ -113,6 +113,8 @@ fn entry_package(e: &UrgentEntry) -> String {
 fn fix_text(e: &UrgentEntry) -> &'static str {
     if e.fix_unknown {
         "fix unknown"
+    } else if e.fix.as_deref() == Some("wont-fix") {
+        "will not fix"
     } else if e.fix.as_deref() == Some("fixed") {
         "fix upstream"
     } else {
@@ -149,8 +151,14 @@ fn no_image_fix(repo: &Repo, host: &Host, u: &HostUrgency) -> String {
             ]
         })
         .collect();
+    let wont = wont_fix_count(list);
+    let apart = if wont > 0 {
+        format!("; {wont} the distribution will not fix")
+    } else {
+        String::new()
+    };
     format!(
-        "<h3 id=\"no-image-fix\">severe, no image fix ({})</h3>\n{}",
+        "<h3 id=\"no-image-fix\">severe, no image fix ({}{apart})</h3>\n{}",
         no_fix_count(list),
         table("no-image-fix-table", &NO_FIX_HEAD, &rows)
     )

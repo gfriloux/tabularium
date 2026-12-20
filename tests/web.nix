@@ -65,7 +65,8 @@ in {
     unset states_extra
 
     # imaged: three container images, web and cache scanned, db not; web has one severe CVE the deploy
-    # fixes (urgent) and one severe CVE nobody fixes (severe, no image fix).
+    # fixes (urgent) and one severe CVE nobody fixes (severe, no image fix)
+    # and one the distribution will not fix (counted apart).
     rec imaged 20261107T213427Z ${C} ${S}
     export states_extra="$(jq -nc --arg t ${S} '
       def img($n; $c): {name: $n, image: "example.org/\($n):1.0", digest: null, pinned: false, status: "scanned", cves: $c};
@@ -74,7 +75,8 @@ in {
         {name: "cache", kind: "container", exposed: true, origin: "deduced", reason: null}]} as $x
       | {deployed: {status: "scanned", toplevel: $t, exposure: $x, images: [
            img("web"; [{id: "CVE-2026-30", package: "openssl", version: "1", severity: "9.8"},
-                       {id: "CVE-2026-31", package: "curl", version: "1", severity: "9.3"}]),
+                       {id: "CVE-2026-31", package: "curl", version: "1", severity: "9.3"},
+                       {id: "CVE-2026-32", package: "libw", version: "1", severity: "9.6", fix: "wont-fix"}]),
            img("cache"; []),
            {name: "db", image: "example.org/db:1.0", digest: null, pinned: false, status: "not scanned", reason: "registry unreadable", cves: null}]},
          main: {status: "scanned", exposure: $x, images: [img("web"; []), img("cache"; []),
@@ -179,8 +181,9 @@ in {
     grep -Eq '^imaged .* 2026-11-08 10:27 \[1 image not scanned\]$' status
     same imaged 11 '2026-11-08 10:27 [1 image not scanned]'
     grep -q 'href="host/nixos/imaged.html#no-image-fix"' $TMPDIR/site/index.html
-    grep -q 'severe, no image fix (1)' $TMPDIR/site/host/nixos/imaged.html
+    grep -q 'severe, no image fix (1; 1 the distribution will not fix)' $TMPDIR/site/host/nixos/imaged.html
     grep -q 'web: openssl' $TMPDIR/site/host/nixos/imaged.html
+    grep -q '<td>libw</td>' $TMPDIR/site/host/nixos/imaged.html
     grep -q 'containers: 3 images, 2 scanned, 1 not scanned (db: registry unreadable)' $TMPDIR/site/host/nixos/imaged.html
     same clochette 8 '?'
     same clochette 9 '?'
