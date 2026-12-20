@@ -98,8 +98,8 @@ Nothing is printed while the images of a state are read.
 | Command | Images |
 |---|---|
 | `tabularium cve <host>` | for `deployed → main` only, when the comparison has images, `images: fixed N, new N, remaining N` plus `, added: …`, `, removed: …`, `, not compared: …`; `[degraded: image <name>]` (partial), `[degraded: image <name> not pinned]`; `<state>: image <name> not scanned (<reason>)` |
-| `tabularium urgent` | column `severe, no image fix`; `[N images not scanned]` after the scan date (`[1 image not scanned]` for one) |
-| `tabularium urgent <host>` | `<container>: <package>` on image entries, list `severe, no image fix`, `containers: N images, M scanned, K not scanned (<name>: <reason>)`, `main: <name>: <reason>` lines (indented) |
+| `tabularium urgent` | column `severe, no image fix` (one per CVE and container, however many packages name it); `[N images not scanned]` after the scan date (`[1 image not scanned]` for one) |
+| `tabularium urgent <host>` | `<container>: <package>` on image entries, list `severe, no image fix` (per container a line `<container>: N (fix upstream N, no fix known N, fix unknown N)`, then one line per CVE with its packages; the fix once when they agree, per package otherwise), `containers: N images, M scanned, K not scanned (<name>: <reason>)`, `main: <name>: <reason>` lines (indented) |
 | `tabularium status <host>` | line `severe, no image fix` (`?` when no image is scanned) |
 | `tabularium web` | fleet column and marker; host page: table of images (name, image, pinned, status, CVE count) and the list |
 

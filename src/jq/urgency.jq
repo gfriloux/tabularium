@@ -226,10 +226,12 @@ def severe_cell:
 def no_image_scanned:
   (.images | type) == "object" and (.images.declared | type) == "number" and .images.declared > 0
   and .images.scanned == 0;
+# One per CVE and container: an image carries a CVE once, however many of its packages name it.
+def no_fix_count: [.severeNoImageFix[] | [.image, .id]] | unique | length;
 def no_fix_cell:
   if urgent_cell == "?" or .severeNoImageFix == null or (.exposure // "unknown") == "unknown"
      or no_image_scanned then "?"
-  else "\(.severeNoImageFix | length)" end;
+  else "\(no_fix_count)" end;
 # Images of the deployed state not scanned; `images` is an object, or the count of an older export.
 def images_marker:
   (if (.images | type) == "number" then .images

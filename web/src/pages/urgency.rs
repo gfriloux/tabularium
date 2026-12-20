@@ -151,7 +151,7 @@ fn no_image_fix(repo: &Repo, host: &Host, u: &HostUrgency) -> String {
         .collect();
     format!(
         "<h3 id=\"no-image-fix\">severe, no image fix ({})</h3>\n{}",
-        list.len(),
+        no_fix_count(list),
         table("no-image-fix-table", &NO_FIX_HEAD, &rows)
     )
 }

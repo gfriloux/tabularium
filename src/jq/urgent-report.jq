@@ -8,6 +8,23 @@ def severity_text: if (.severity | sev) == null then "-" else (.severity | clean
 def via_text: if (.via // []) | length > 0 then "  via \(.via | map(clean) | join(", "))" else "" end;
 def entry_text: "\(severity_text)  \(.id | clean)  \(if .image != null then "\(.image | clean): " else "" end)\(.package | clean) \(.version | clean)";
 def fix_text: if .fixUnknown == true then "fix unknown" elif .fix == "fixed" then "fix upstream" else "no fix known" end;
+# The `severe, no image fix` list: per container (by name) a count line, then one line per CVE
+# with its packages; the fix is said once when they agree, per package otherwise.
+def no_fix_lines:
+  def state: map(fix_text) | if index("fix unknown") != null then "fix unknown"
+                             elif index("fix upstream") != null then "fix upstream" else "no fix known" end;
+  group_by(.image)[]
+  | (reduce .[] as $e ({order: [], by: {}};
+       if .by[$e.id] == null then .order += [$e.id] else . end | .by[$e.id] += [$e])
+     | [.order[] as $id | .by[$id]]) as $cves
+  | ($cves | map(state)) as $states
+  | "  \(.[0].image | clean): \($cves | length) (\(["fix upstream", "no fix known", "fix unknown"]
+        | map(. as $s | ($states | map(select(. == $s)) | length) | select(. > 0) | "\($s) \(.)") | join(", ")))",
+    ($cves[]
+     | (map(fix_text) | unique | length == 1) as $same
+     | "    \(.[0] | severity_text)  \(.[0].id | clean)  "
+       + (map("\(.package | clean) \(.version | clean)" + (if $same then "" else " (\(fix_text))" end)) | join(", "))
+       + (if $same then "  \(.[0] | fix_text)" else "" end));
 # The containers line, then the ones of main only; nothing when no container is declared.
 def containers_lines:
   if (.images | type) == "object" and (.images.declared | type) == "number" and .images.declared > 0 then
@@ -58,8 +75,8 @@ def containers_lines:
              elif $h | no_image_scanned then "severe, no image fix: ? (no image scanned)"
              else "severe, no image fix: ? (exposure unknown)" end)
           else
-            "severe, no image fix (\($h.severeNoImageFix | length)):",
-            ($h.severeNoImageFix[] | "  \(entry_text)  \(fix_text)")
+            "severe, no image fix (\($h | no_fix_count)):",
+            ($h.severeNoImageFix | no_fix_lines)
           end),
          (if $known then
             "exploited, no fix (\($h.exploitedNoFix | length)):",

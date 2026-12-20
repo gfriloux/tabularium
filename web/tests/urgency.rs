@@ -720,6 +720,7 @@ fn an_empty_unknown_exposure_does_not_say_nothing_exposed() {
 }
 
 /// A host with three images: web and cache scanned, db not; cache not scanned on main either.
+/// CVE-2026-22 is in two packages of the first container.
 fn image_host(container: &str) -> String {
     format!(
         r#"{{"scan":"{SCAN}","scanAgeDays":23,"coverage":"covered","unknown":[],"degraded":[],
@@ -727,7 +728,7 @@ fn image_host(container: &str) -> String {
 "exploitedNoFix":[{{"id":"CVE-2026-24","package":"libk","version":"1.0","severity":5.0,"image":"{container}","fixUnknown":false}},{{"id":"CVE-2026-25","package":"libm","version":"1.0","severity":4.0,"image":"cache","fixUnknown":true}}],
 "exposure":"known","severeNotExposed":[],
 "exposureEntries":[{{"name":"{container}","package":null,"kind":"container","exposed":true,"origin":"deduced","reason":null}},{{"name":"nginx","package":"nginx","kind":null,"exposed":true,"origin":"deduced","reason":null}}],
-"severeNoImageFix":[{{"id":"CVE-2026-23","package":"libx","version":"1.0","severity":9.4,"image":"cache","fix":"not-fixed","fixUnknown":true}},{{"id":"CVE-2026-22","package":"curl","version":"1.0","severity":9.3,"image":"{container}","fix":"not-fixed","fixUnknown":false}},{{"id":"CVE-2026-21","package":"zlib","version":"1.0","severity":9.2,"image":"{container}","fix":"fixed","fixUnknown":false}}],
+"severeNoImageFix":[{{"id":"CVE-2026-23","package":"libx","version":"1.0","severity":9.4,"image":"cache","fix":"not-fixed","fixUnknown":true}},{{"id":"CVE-2026-22","package":"curl","version":"1.0","severity":9.3,"image":"{container}","fix":"not-fixed","fixUnknown":false}},{{"id":"CVE-2026-22","package":"libcurl","version":"1.0","severity":9.3,"image":"{container}","fix":"fixed","fixUnknown":false}},{{"id":"CVE-2026-21","package":"zlib","version":"1.0","severity":9.2,"image":"{container}","fix":"fixed","fixUnknown":false}}],
 "images":{{"declared":3,"scanned":2,"notScanned":[{{"name":"db","reason":"registry unreadable"}}],"mainNotScanned":[{{"name":"cache","reason":"scan failed"}}]}}}}"#
     )
 }
@@ -786,8 +787,14 @@ fn no_fix_table_on_host() {
         rows[1].contains("CVE-2026-22") && rows[1].contains("no fix known"),
         "{t}"
     );
+    // CVE-2026-22 sits in two packages of one container: two rows, one in the figure.
+    assert_eq!(rows.len(), 4, "{t}");
     assert!(
-        rows[2].contains("CVE-2026-21") && rows[2].contains("fix upstream"),
+        rows[2].contains("CVE-2026-22") && rows[2].contains("libcurl"),
+        "{t}"
+    );
+    assert!(
+        rows[3].contains("CVE-2026-21") && rows[3].contains("fix upstream"),
         "{t}"
     );
     assert!(rows[0].contains("<td>cache</td>"), "{t}");

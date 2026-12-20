@@ -164,6 +164,14 @@ pub fn severe_cell(repo: &Repo, host: &Host) -> String {
     }
 }
 
+/// One per CVE and container, as `no_fix_count` in `urgency.jq`.
+pub fn no_fix_count(list: &[UrgentEntry]) -> usize {
+    list.iter()
+        .map(|e| (e.image.as_deref(), e.id.as_str()))
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+}
+
 /// The `severe, no image fix` cell as text, the one of `no_fix_cell` in `urgency.jq`.
 pub fn no_fix_cell(repo: &Repo, host: &Host) -> String {
     match urgency_state(repo, host) {
@@ -175,7 +183,7 @@ pub fn no_fix_cell(repo: &Repo, host: &Host) -> String {
                     && u.exposure_known == Some(true)
                     && !no_image_scanned(u) =>
             {
-                l.len().to_string()
+                no_fix_count(l).to_string()
             }
             _ => "?".to_string(),
         },
