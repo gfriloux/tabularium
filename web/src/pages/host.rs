@@ -437,7 +437,11 @@ fn bumps(scan: &Scan) -> String {
 
 /// The container images of the deployed state; nothing for a scan made before images.
 fn images_section(host: &Host) -> String {
-    let Some(scan) = host.scan.as_ref().filter(|_| scan_status(host) == ScanStatus::Scanned) else {
+    let Some(scan) = host
+        .scan
+        .as_ref()
+        .filter(|_| scan_status(host) == ScanStatus::Scanned)
+    else {
         return String::new();
     };
     let images = match &scan.deployed.images {

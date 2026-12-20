@@ -765,7 +765,9 @@ fn no_fix_column_on_fleet() {
 
 #[test]
 fn no_fix_table_on_host() {
-    let p = with_images("web").generate().read("host/nixos/skitarii.html");
+    let p = with_images("web")
+        .generate()
+        .read("host/nixos/skitarii.html");
     assert!(
         p.contains("<h3 id=\"no-image-fix\">severe, no image fix (3)</h3>"),
         "{p}"
@@ -776,9 +778,18 @@ fn no_fix_table_on_host() {
         assert!(t.contains(&format!(">{h}</th>")), "{h}: {t}");
     }
     let rows: Vec<&str> = t.split("<tr>").skip(2).collect();
-    assert!(rows[0].contains("CVE-2026-23") && rows[0].contains("fix unknown"), "{t}");
-    assert!(rows[1].contains("CVE-2026-22") && rows[1].contains("no fix known"), "{t}");
-    assert!(rows[2].contains("CVE-2026-21") && rows[2].contains("fix upstream"), "{t}");
+    assert!(
+        rows[0].contains("CVE-2026-23") && rows[0].contains("fix unknown"),
+        "{t}"
+    );
+    assert!(
+        rows[1].contains("CVE-2026-22") && rows[1].contains("no fix known"),
+        "{t}"
+    );
+    assert!(
+        rows[2].contains("CVE-2026-21") && rows[2].contains("fix upstream"),
+        "{t}"
+    );
     assert!(rows[0].contains("<td>cache</td>"), "{t}");
 }
 
@@ -797,7 +808,9 @@ fn no_fix_without_images_scan_says_how_to_rescan() {
 
 #[test]
 fn image_entry_shows_container() {
-    let p = with_images("web").generate().read("host/nixos/skitarii.html");
+    let p = with_images("web")
+        .generate()
+        .read("host/nixos/skitarii.html");
     let u = &p[p.find("<table id=\"urgent-table\"").unwrap()..];
     let u = &u[..u.find("</table>").unwrap()];
     assert!(u.contains("web: openssl"), "{u}");
@@ -812,9 +825,13 @@ fn image_entry_shows_container() {
 
 #[test]
 fn containers_sentence() {
-    let p = with_images("web").generate().read("host/nixos/skitarii.html");
+    let p = with_images("web")
+        .generate()
+        .read("host/nixos/skitarii.html");
     assert!(
-        p.contains("<p>containers: 3 images, 2 scanned, 1 not scanned (db: registry unreadable)</p>"),
+        p.contains(
+            "<p>containers: 3 images, 2 scanned, 1 not scanned (db: registry unreadable)</p>"
+        ),
         "{p}"
     );
     assert!(p.contains("<p>main: cache: scan failed</p>"), "{p}");
@@ -823,7 +840,9 @@ fn containers_sentence() {
 
 #[test]
 fn image_name_is_escaped() {
-    let p = with_images("<b>x").generate().read("host/nixos/skitarii.html");
+    let p = with_images("<b>x")
+        .generate()
+        .read("host/nixos/skitarii.html");
     assert!(p.contains("&lt;b&gt;x: openssl"), "{p}");
     assert!(!p.contains("<b>x"), "{p}");
 }

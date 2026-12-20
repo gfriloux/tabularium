@@ -334,7 +334,8 @@ fn image_scan(v: &Value) -> Option<ImageScan> {
             .get("cves")
             .and_then(Value::as_array)
             .filter(|_| scanned)
-            .map(|a| a.iter().filter_map(cve).count()),
+            // Every entry counts, readable or not: never fewer than the export holds.
+            .map(Vec::len),
     })
 }
 
@@ -498,7 +499,9 @@ fn images(v: Option<&Value>) -> Option<Images> {
             .and_then(Value::as_array)
             .map(|a| {
                 a.iter()
-                    .filter_map(|e| Some((str_of(e, "name")?, str_of(e, "reason").unwrap_or_default())))
+                    .filter_map(|e| {
+                        Some((str_of(e, "name")?, str_of(e, "reason").unwrap_or_default()))
+                    })
                     .collect()
             })
             .unwrap_or_default()

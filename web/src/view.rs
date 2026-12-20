@@ -184,7 +184,11 @@ pub fn images_marker(repo: &Repo, host: &Host) -> String {
     let UrgencyState::Current(u) = urgency_state(repo, host) else {
         return String::new();
     };
-    match u.images.as_ref().map_or(0, |i| i.declared.saturating_sub(i.scanned)) {
+    match u
+        .images
+        .as_ref()
+        .map_or(0, |i| i.declared.saturating_sub(i.scanned))
+    {
         0 => String::new(),
         1 => " [1 image not scanned]".to_string(),
         n => format!(" [{n} images not scanned]"),

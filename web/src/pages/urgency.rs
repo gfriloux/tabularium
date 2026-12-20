@@ -164,12 +164,20 @@ fn containers(i: &Images) -> Vec<String> {
     if unscanned > 0 {
         line.push_str(&format!(", {unscanned} not scanned"));
         if !i.not_scanned.is_empty() {
-            let why: Vec<String> = i.not_scanned.iter().map(|(n, r)| format!("{n}: {r}")).collect();
+            let why: Vec<String> = i
+                .not_scanned
+                .iter()
+                .map(|(n, r)| format!("{n}: {r}"))
+                .collect();
             line.push_str(&format!(" ({})", why.join(", ")));
         }
     }
     let mut out = vec![p(&line)];
-    out.extend(i.main_not_scanned.iter().map(|(n, r)| p(&format!("main: {n}: {r}"))));
+    out.extend(
+        i.main_not_scanned
+            .iter()
+            .map(|(n, r)| p(&format!("main: {n}: {r}"))),
+    );
     out
 }
 
@@ -302,7 +310,12 @@ pub fn section(repo: &Repo, host: &Host) -> String {
             p("KEV catalogue unavailable")
         )
     };
-    let mut out = vec![urgent, severe(repo, host, u), no_image_fix(repo, host, u), exploited];
+    let mut out = vec![
+        urgent,
+        severe(repo, host, u),
+        no_image_fix(repo, host, u),
+        exploited,
+    ];
     if let Some(entries) = &u.exposure_entries {
         out.push(exposure_table(entries, u.exposure_known == Some(true)));
     }

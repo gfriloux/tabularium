@@ -161,6 +161,12 @@ in {
     if grep -q 'no urgency computed' $TMPDIR/site/index.html; then exit 1; fi
     # Images: `severe, no image fix` and the marker are the same in status, urgent and the site.
     urgent_nofix() { grep -E "^$1 " urgent.txt | head -1 | awk -F ' {2,}' '{ print $4 }'; }
+    # `status <host>` prints the figure too: the same as the fleet cell and the urgent column.
+    tabularium status imaged >status-imaged
+    status_nofix=$(sed -nE 's/^ *severe, no image fix: (.*)$/\1/p' status-imaged)
+    test -n "$status_nofix"
+    test "$status_nofix" = "$(cell imaged 6)" || { echo "imaged no fix: status '$status_nofix', site '$(cell imaged 6)'" >&2; exit 1; }
+    test "$status_nofix" = "$(urgent_nofix imaged)" || { echo "imaged no fix: status '$status_nofix', urgent '$(urgent_nofix imaged)'" >&2; exit 1; }
     same imaged 4 1
     same imaged 5 0
     same imaged 6 1

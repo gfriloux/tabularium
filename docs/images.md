@@ -2,8 +2,7 @@
 
 `tabularium cve <host>` scans the images each state declares
 (`virtualisation.oci-containers.containers`) and judges their CVEs with the
-rule of [exposure.md](exposure.md). Renovate moves the images; tabularium
-judges what `main` declares.
+rule of [exposure.md](exposure.md).
 
 ## What is scanned
 
@@ -17,6 +16,7 @@ judges what `main` declares.
 | `--no-images` | no, nothing downloaded | `skipped` |
 | State `skipped` or `failed`, or containers that do not evaluate | `images` null | |
 | Containers outside `virtualisation.oci-containers` | no | |
+| A newer image in a registry | not looked for (Renovate's work); `main`'s declaration is judged | |
 
 An image that is not scanned is named, never counted as clean. A failing image
 never fails `cve`: export written, exit 0, the last 20 lines of the tool on
@@ -37,7 +37,10 @@ stderr (`<state>: <container>: …`), never in the export.
 
 Nothing about the fleet is sent. syft and grype run with an emptied
 environment (`env -i`): `PATH`, a `HOME` inside the run, `TMPDIR`, the proxy
-and certificate variables of the caller. No registry credential is read, even
+and certificate variables of the caller, plus the tools' own settings:
+`SYFT_CHECK_FOR_APP_UPDATE`, `GRYPE_CHECK_FOR_APP_UPDATE`,
+`GRYPE_DB_CACHE_DIR`, `SYFT_CACHE_DIR`, `DOCKER_CONFIG`, `REGISTRY_AUTH_FILE`,
+`XDG_RUNTIME_DIR`, all pointing inside the store or the run. No registry credential is read, even
 when one exists on the machine (docker, podman, `SYFT_REGISTRY_*`). Both tools
 have their update check off. The platform asked is the host's
 (`nixpkgs.hostPlatform`, else the system of the evaluated `pkgs`).
@@ -59,11 +62,17 @@ rm $TABULARIUM_STORE/.images/<hex>.linux_amd64.cdx.json
 | syft, small public image | 4 s |
 | syft, large image | 77 s |
 
-Per state: one `grype db update`, then the scans, 4 at a time, with auto-update
-off. A digest is scanned once per run, whatever the states or containers that
-name it. A later `cve` costs about 2 min per batch of 4 images per state that
-has images not already scanned in the run. grype results are not cached (the
-database moves daily).
+A digest is scanned once per run, whatever the states or containers that name
+it. grype results are not cached (the database moves daily). `grype db update`
+runs once per state, only when at least one inventory is to be scanned; a failed
+update is not fatal and prints `<state>: grype db update: …` on stderr. Scans
+run 4 at a time, auto-update off.
+
+| Run | What runs | Measured |
+|---|---|---|
+| First ever | database download, syft on each image, grype scans | download 3 to 6 min, then as below |
+| A later one | grype scans (inventories cached), 4 at a time, per state with images | about 2 min per batch of 4 |
+| Image already scanned in the run | nothing | 0 |
 
 Measured on the largest host: to fill (Task 9)
 
@@ -71,8 +80,8 @@ Measured on the largest host: to fill (Task 9)
 
 | Command | Images |
 |---|---|
-| `tabularium cve <host>` | per comparison `images: fixed N, new N, remaining N` plus `, added: …`, `, removed: …`, `, not compared: …`; `[degraded: image <name>]`; `<state>: image <name> not scanned (<reason>)` |
-| `tabularium urgent` | column `severe, no image fix`; `[N images not scanned]` after the scan date |
+| `tabularium cve <host>` | for `deployed → main` only, when the comparison has images, `images: fixed N, new N, remaining N` plus `, added: …`, `, removed: …`, `, not compared: …`; `[degraded: image <name>]`; `<state>: image <name> not scanned (<reason>)` |
+| `tabularium urgent` | column `severe, no image fix`; `[N images not scanned]` after the scan date (`[1 image not scanned]` for one) |
 | `tabularium urgent <host>` | `<container>: <package>` on image entries, list `severe, no image fix`, `containers: N images, M scanned, K not scanned (<name>: <reason>)`, `main: <name>: <reason>` lines (indented) |
 | `tabularium status <host>` | line `severe, no image fix` |
 | `tabularium web` | fleet column and marker; host page: table of images (name, image, pinned, status, CVE count) and the list |
@@ -106,7 +115,7 @@ unknown is judged exposed.
 | Not fixed by deploy, severity ≥ 9, container not exposed | not listed |
 | Container removed by `main` | not listed |
 | Deployed image not scanned | nothing claimed; `[N images not scanned]` |
-| `main`'s image not scanned | KEV and severe-exposed CVEs stay in their "no fix" list, marked `fix unknown` |
+| `main`'s image not scanned, or no comparison entry for the container | KEV and severe-exposed CVEs stay in their "no fix" list, marked `fix unknown` |
 
 `severe, no image fix` does not change the exit code of `urgent` (10 only for
 `urgent`). Images never make exit 11. One source (grype): no tier.
@@ -115,7 +124,7 @@ unknown is judged exposed.
 |---|---|
 | `fix upstream` | grype knows a fixed version; the image's publisher is late |
 | `no fix known` | grype knows none |
-| `fix unknown` | `main`'s image was not scanned |
+| `fix unknown` | `main`'s image was not scanned, or the deploy comparison has no entry for the container |
 
 ## Declare a container not exposed
 

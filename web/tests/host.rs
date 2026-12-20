@@ -663,7 +663,7 @@ fn behind_main_is_a_warning_when_stale_like_the_fleet_cell() {
 
 fn image_states() -> String {
     format!(
-        r#"{{"deployed":{{"status":"scanned","toplevel":"{S}","cves":[],"images":[{{"name":"web","image":"example.org/web:1.0@sha256:aa","digest":"sha256:aa","pinned":true,"status":"scanned","cves":[{{"id":"CVE-2026-20","package":"openssl","version":"1","severity":"9.8"}},{{"id":"CVE-2026-21","package":"zlib","version":"1","severity":"5.0"}}]}},{{"name":"<b>db</b>","image":"example.org/db:2","digest":null,"pinned":false,"status":"not scanned","reason":"registry unreadable","cves":null}}]}},"main":{{"status":"scanned"}},"update":{{"status":"scanned"}}}}"#
+        r#"{{"deployed":{{"status":"scanned","toplevel":"{S}","cves":[],"images":[{{"name":"web","image":"example.org/web:1.0@sha256:aa","digest":"sha256:aa","pinned":true,"status":"scanned","cves":[{{"id":"CVE-2026-20","package":"openssl","version":"1","severity":"9.8"}},{{"id":"CVE-2026-21","package":"zlib","version":"1","severity":"5.0"}},"junk"]}},{{"name":"<b>db</b>","image":"example.org/db:2","digest":null,"pinned":false,"status":"not scanned","reason":"registry unreadable","cves":null}}]}},"main":{{"status":"scanned"}},"update":{{"status":"scanned"}}}}"#
     )
 }
 
@@ -671,7 +671,15 @@ fn image_states() -> String {
 fn images_section_on_host_page() {
     let f = Fixture::new();
     recorded(&f);
-    f.cve("nixos", "skitarii", "20261108T102706Z", MAIN, &image_states(), NONE, NONE);
+    f.cve(
+        "nixos",
+        "skitarii",
+        "20261108T102706Z",
+        MAIN,
+        &image_states(),
+        NONE,
+        NONE,
+    );
     let p = section(&f.generate().read(PAGE), "images");
     assert!(p.contains("<h2>Images</h2>"), "{p}");
     for h in ["name", "image", "pinned", "status", "CVE"] {
@@ -682,7 +690,8 @@ fn images_section_on_host_page() {
     assert!(p.contains("<td>pinned</td>"), "{p}");
     assert!(p.contains("<td>tag only</td>"), "{p}");
     assert!(p.contains("not scanned (registry unreadable)"), "{p}");
-    assert!(p.contains("<td class=\"num\" data-num>2</td>"), "{p}");
+    // Two readable CVEs and one malformed entry: the count is the export's.
+    assert!(p.contains("<td class=\"num\" data-num>3</td>"), "{p}");
     assert!(p.contains("<td class=\"num\" data-num>-</td>"), "{p}");
     assert!(p.contains("&lt;b&gt;db&lt;/b&gt;"), "{p}");
     assert!(!p.contains("<b>db"), "{p}");
@@ -692,7 +701,15 @@ fn images_section_on_host_page() {
 fn images_section_absent_for_old_export() {
     let f = Fixture::new();
     recorded(&f);
-    f.cve("nixos", "skitarii", "20261108T102706Z", MAIN, &states(S), NONE, NONE);
+    f.cve(
+        "nixos",
+        "skitarii",
+        "20261108T102706Z",
+        MAIN,
+        &states(S),
+        NONE,
+        NONE,
+    );
     let p = f.generate().read(PAGE);
     assert!(!p.contains("id=\"images\""), "{p}");
 }
