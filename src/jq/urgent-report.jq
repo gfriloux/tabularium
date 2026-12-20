@@ -6,15 +6,27 @@ include "text";
 
 def severity_text: if (.severity | sev) == null then "-" else (.severity | clean) end;
 def via_text: if (.via // []) | length > 0 then "  via \(.via | map(clean) | join(", "))" else "" end;
-def entry_text: "\(severity_text)  \(.id | clean)  \(.package | clean) \(.version | clean)";
+def entry_text: "\(severity_text)  \(.id | clean)  \(if .image != null then "\(.image | clean): " else "" end)\(.package | clean) \(.version | clean)";
+def fix_text: if .fixUnknown == true then "fix unknown" elif .fix == "fixed" then "fix upstream" else "no fix known" end;
+# The containers line, then the ones of main only; nothing when no container is declared.
+def containers_lines:
+  if (.images | type) == "object" and (.images.declared | type) == "number" and .images.declared > 0 then
+    .images as $i
+    | ($i.declared - $i.scanned) as $u
+    | "containers: \($i.declared) images, \($i.scanned) scanned"
+      + (if $u > 0 then ", \($u) not scanned" else "" end)
+      + (if $u > 0 and ($i.notScanned | length) > 0
+         then " (\($i.notScanned | map("\(.name | clean): \(.reason | clean)") | join(", ")))" else "" end),
+      ($i.mainNotScanned[] | "  main: \(.name | clean): \(.reason | clean)")
+  else empty end;
 
 (.rule.kev != null) as $known
 | (if .rule.kev == null then "KEV catalogue: unavailable"
    else "KEV catalogue: \(.rule.kev.catalogVersion | clean)" end) as $kev_line
 | if $host == "" then
-    ([["host", "urgent", "severe, not exposed", "exploited, no fix", "scanned"]]
+    ([["host", "urgent", "severe, not exposed", "severe, no image fix", "exploited, no fix", "scanned"]]
       + [.hosts | keys[] as $k | {key: $k, value: .[$k]}
-          | [.key, (.value | urgent_cell), (.value | severe_cell), (.value | exploited_cell($known)),
+          | [.key, (.value | urgent_cell), (.value | severe_cell), (.value | no_fix_cell), (.value | exploited_cell($known)),
              (.value | scan_cell) + (.value | images_marker)]]
       | table),
     "",
@@ -40,17 +52,23 @@ def entry_text: "\(severity_text)  \(.id | clean)  \(.package | clean) \(.versio
             "severe, not exposed (\($h.severeNotExposed | length)):",
             ($h.severeNotExposed[] | "  \(entry_text)  \(.action | clean)")
           end),
+         (if $h | no_fix_cell == "?" then
+            (if $h.severeNoImageFix == null
+             then "severe, no image fix: ? (images not scanned, rescan: tabularium cve \($host | clean))"
+             else "severe, no image fix: ? (exposure unknown)" end)
+          else
+            "severe, no image fix (\($h.severeNoImageFix | length)):",
+            ($h.severeNoImageFix[] | "  \(entry_text)  \(fix_text)")
+          end),
          (if $known then
             "exploited, no fix (\($h.exploitedNoFix | length)):",
-            ($h.exploitedNoFix[] | "  \(entry_text)  KEV")
+            ($h.exploitedNoFix[] | "  \(entry_text)  KEV\(if .fixUnknown == true then "  fix unknown" else "" end)")
           else "exploited, no fix: ? (no KEV catalogue)" end),
          # "nothing exposed" only when it is known: unreadable entries are filtered out of exposureEntries.
          (if $h.exposureEntries == null then empty
           elif $h.exposureEntries == [] and $h.exposure != "known" then "exposure:"
           else {entries: $h.exposureEntries} | exposure_lines end),
-         (if ($h.images | type) == "object" and ($h.images.declared | type) == "number" and $h.images.declared > 0
-             and $h.images.scanned == 0
-          then "containers: \($h.images.declared) images declared, not scanned" else empty end)
+         ($h | containers_lines)
        end),
       "",
       $kev_line

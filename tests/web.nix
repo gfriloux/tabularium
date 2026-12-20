@@ -136,7 +136,7 @@ in {
     done
     same wary 5 2
     same keen 5 '?'
-    grep -Eq '^wary +1 +2 +0 +2026-11-08 10:27 \[6 images not scanned\]$' urgent.txt
+    grep -Eq '^wary +1 +2 +\? +0 +2026-11-08 10:27 \[6 images not scanned\]$' urgent.txt
     case "$(cell wary 10)" in '2026-11-08 10:27 [6 images not scanned]') ;; *) echo "wary scanned: $(cell wary 10)" >&2; exit 1 ;; esac
     case "$(cell keen 10)" in *'images not scanned'*) echo "keen has no images marker" >&2; exit 1 ;; esac
     grep -q 'urgency computed 2026-11-09 12:00, KEV catalogue 2026.12.04' $TMPDIR/site/index.html

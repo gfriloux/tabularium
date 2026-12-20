@@ -103,7 +103,7 @@ else
     "  behind main  \($behind | clean)",
     "  scanned      \($scanned | clean)",
     "  urgent       \($urgent | clean)",
-    ($x | current_urgency | select(. != null) | "  severe, not exposed: \(severe_cell)"),
+    ($x | current_urgency | select(. != null) | "  severe, not exposed: \(severe_cell)", "  severe, no image fix: \(no_fix_cell)"),
     "",
     (if $x.cve == null then "no CVE scan (tabularium cve \($host | clean))"
      elif $x.stale then "CVE scan predates the last deploy (tabularium cve \($host | clean))"
