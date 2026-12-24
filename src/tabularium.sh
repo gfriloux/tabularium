@@ -13,6 +13,7 @@ usage: tabularium record <host> [--allow-dirty] [--no-sbom] -- <command...>
        tabularium except <host> <CVE> [--container <name>]... [--package <name>] --not-affected <justification> [--reason <text>]
        tabularium except <host> <CVE> [--container <name>]... [--package <name>] --later <YYYY-MM-DD> --reason <text>
        tabularium except <host> --list
+       tabularium notify --test [<name>]
        tabularium web [--out <dir>]
 USAGE
   exit 64
@@ -1248,6 +1249,134 @@ except() {
   fi
 }
 
+# The file that declares the notification channels (written by hand, never committed).
+notify_file() {
+  printf '%s' "${TABULARIUM_NOTIFY:-$(store)/notify.json}"
+}
+
+# notify_load <out file>: the validated channels (a JSON array) of notify.json, written to <out file>.
+# A file absent, not JSON or invalid: `tabularium: notify: <path>: <why>` and exit 1.
+notify_load() {
+  local out=$1 file why
+  file=$(notify_file)
+  if [ ! -f "$file" ]; then
+    echo "tabularium: notify: $file: no such file" >&2
+    exit 1
+  fi
+  if ! jq -c -L "$TABULARIUM_JQ" 'include "urgency"; include "events"; notify_config' "$file" >"$out.config" 2>/dev/null; then
+    echo "tabularium: notify: $file: not JSON" >&2
+    exit 1
+  fi
+  why=$(jq -r '.error // empty' "$out.config")
+  if [ -n "$why" ]; then
+    echo "tabularium: notify: $file: $why" >&2
+    exit 1
+  fi
+  jq -c '.channels' "$out.config" >"$out"
+}
+
+# notify_deliver <channel json file> <payload json file>: delivers the payload through the channel.
+# Returns 0, or 1 with the reason in NOTIFY_WHY (never the URL).
+notify_deliver() {
+  local channel=$1 payload=$2 type rc=0 url code
+  local url_re='^https?://[^[:cntrl:][:space:]"\]+$'
+  local -a argv
+  NOTIFY_WHY=""
+  type=$(jq -r '.type' "$channel")
+  case "$type" in
+    mail)
+      if ! command -v sendmail >/dev/null 2>&1; then
+        NOTIFY_WHY="sendmail not found"
+        return 1
+      fi
+      jq -rj --slurpfile p "$payload" '
+        "To: \(.to | join(", "))\n",
+        (if .from then "From: \(.from)\n" else empty end),
+        "Subject: \(if $p[0].test then "tabularium: test message" else "tabularium: news on \($p[0].hosts) hosts" end)\n",
+        "MIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\n\n",
+        $p[0].text, "\n"' "$channel" >"$channel.mail"
+      sendmail -t <"$channel.mail" || rc=$?
+      if [ "$rc" -ne 0 ]; then
+        NOTIFY_WHY="exit $rc"
+        return 1
+      fi
+      ;;
+    webhook)
+      url=""
+      if jq -e 'has("url")' "$channel" >/dev/null; then
+        url=$(jq -r '.url' "$channel")
+      else
+        # first line of the file; a missing or empty file is a failed delivery
+        { IFS= read -r url <"$(jq -r '.urlFile' "$channel")"; } 2>/dev/null || true
+        url=${url%$'\r'}
+      fi
+      # The URL sits in a quoted config string: no quote, backslash, space or control character
+      if ! [[ $url =~ $url_re ]]; then
+        NOTIFY_WHY="url unreadable"
+        return 1
+      fi
+      # The URL goes to curl on stdin, never in its arguments (visible in `ps`)
+      code=$(printf 'url = "%s"\n' "$url" | curl -sS -o /dev/null -w '%{http_code}' --max-time 20 --max-redirs 0 \
+        -H 'Content-Type: application/json' --data-binary @"$payload" -K - 2>/dev/null) || rc=$?
+      if [ "$rc" -eq 28 ]; then
+        NOTIFY_WHY="timeout"
+        return 1
+      elif [ "$rc" -ne 0 ] || [ "$code" = 000 ] || [ -z "$code" ]; then
+        NOTIFY_WHY="no answer"
+        return 1
+      elif [[ ! $code =~ ^2[0-9][0-9]$ ]]; then
+        NOTIFY_WHY="HTTP $code"
+        return 1
+      fi
+      ;;
+    command)
+      mapfile -d '' -t argv < <(jq -j '.command[] | ., "\u0000"' "$channel")
+      timeout --kill-after=5 "${TABULARIUM_NOTIFY_TIMEOUT:-60}" "${argv[@]}" <"$payload" || rc=$?
+      if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+        NOTIFY_WHY="timeout"
+        return 1
+      elif [ "$rc" -ne 0 ]; then
+        NOTIFY_WHY="exit $rc"
+        return 1
+      fi
+      ;;
+  esac
+  return 0
+}
+
+# tabularium notify --test [<name>]: sends a test message to every channel, or to the one named.
+notify() {
+  [ "${1:-}" = --test ] && [ "$#" -le 2 ] || usage
+  local only="${2:-}" work failed=false name type width_name width_type channel
+  case "$only" in -*) usage ;; esac
+  cd "$(git rev-parse --show-toplevel)"
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  notify_load "$work/channels.json"
+  if [ -n "$only" ] && ! jq -e --arg n "$only" 'any(.[]; .name == $n)' "$work/channels.json" >/dev/null; then
+    echo "tabularium: notify: no channel named $only" >&2
+    exit 1
+  fi
+  jq -c --arg n "$only" 'map(select($n == "" or .name == $n))' "$work/channels.json" >"$work/selected.json"
+  jq -nc -L "$TABULARIUM_JQ" 'include "urgency"; include "events"; test_payload' >"$work/payload.json"
+  width_name=$(jq -r '[.[].name | length] | (max // 0)' "$work/selected.json")
+  width_type=$(jq -r '[.[].type | length] | (max // 0)' "$work/selected.json")
+  while IFS= read -r channel; do
+    printf '%s' "$channel" >"$work/channel.json"
+    name=$(jq -r '.name' "$work/channel.json")
+    type=$(jq -r '.type' "$work/channel.json")
+    if notify_deliver "$work/channel.json" "$work/payload.json"; then
+      printf '%-*s  %-*s  delivered\n' "$width_name" "$name" "$width_type" "$type"
+    else
+      printf '%-*s  %-*s  failed (%s)\n' "$width_name" "$name" "$width_type" "$type" "$NOTIFY_WHY"
+      failed=true
+    fi
+  done < <(jq -c '.[]' "$work/selected.json")
+  # exit, not return: the EXIT trap still sees `work`
+  [ "$failed" = false ] || exit 12
+  exit 0
+}
+
 case "${1:-}" in
   last)
     shift
@@ -1280,6 +1409,10 @@ case "${1:-}" in
   except)
     shift
     except "$@"
+    ;;
+  notify)
+    shift
+    notify "$@"
     ;;
   web)
     shift

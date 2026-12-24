@@ -31,4 +31,5 @@
 // import ../tests/status.nix {inherit pkgs;}
 // import ../tests/urgent.nix {inherit pkgs;}
 // import ../tests/except.nix {inherit pkgs;}
+// import ../tests/notify.nix {inherit pkgs;}
 // import ../tests/web.nix {inherit pkgs tabularium;}

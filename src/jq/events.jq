@@ -135,3 +135,44 @@ def since_lines($state; $events; $host):
           ($es[] | "  \(if .host == null then "" else (.host | clean) + " " * ($w - (.host | clean | length)) + "  " end)\(event_line)")
       end
   end;
+
+# Fields each type of channel may carry, besides the common ones.
+def notify_fields: {mail: ["to", "from"], webhook: ["url", "urlFile"], command: ["command"]};
+
+# A mail address: one word, no control character, space or comma (it ends up in a header).
+def notify_addr: type == "string" and test("\\A[^[:cntrl:][:space:],]+\\z");
+
+# Why a channel is invalid, or null; $i is its position (0-based) in the file.
+def notify_channel_error($i):
+  (if type == "object" and (.name | type) == "string" and (.name | test("\\A[A-Za-z0-9][A-Za-z0-9._-]*\\z"))
+   then "channel \(.name)" else "channel \($i + 1)" end) as $c
+  | if type != "object" then "\($c): not an object"
+    elif (.name | type) != "string" or (.name | test("\\A[A-Za-z0-9][A-Za-z0-9._-]*\\z") | not) then "\($c): name missing or invalid"
+    elif (notify_fields[.type]? // null) == null then "\($c): unknown type"
+    elif ((keys - ["name", "type", "detail"] - notify_fields[.type]) | length) > 0 then "\($c): unknown field"
+    elif has("detail") and (.detail != "none" and .detail != "full") then "\($c): detail must be none or full"
+    elif .type == "mail" and (((.to | type) != "array") or (.to | length) == 0 or (.to | all(notify_addr) | not)) then "\($c): to must be a non-empty array of addresses"
+    elif .type == "mail" and has("from") and (.from | notify_addr | not) then "\($c): from is not an address"
+    elif .type == "webhook" and has("url") and has("urlFile") then "\($c): url and urlFile"
+    elif .type == "webhook" and (has("url") or has("urlFile") | not) then "\($c): url or urlFile needed"
+    elif .type == "webhook" and has("url") and ((.url | type) != "string" or (.url | test("\\Ahttps?://[^[:cntrl:][:space:]\"\\\\]+\\z") | not)) then "\($c): url must be http or https"
+    elif .type == "webhook" and has("urlFile") and ((.urlFile | type) != "string" or .urlFile == "") then "\($c): urlFile must be a path"
+    elif .type == "command" and (((.command | type) != "array") or (.command | length) == 0 or (.command | all(type == "string") | not)) then "\($c): command must be a non-empty array of strings"
+    else null end;
+
+# The channels of a parsed notify.json with defaults filled, or {error: <why>}; the why never holds a URL.
+def notify_config:
+  if type != "object" or (keys - ["channels"] | length) > 0 or (.channels | type) != "array" then {error: "channels must be an array, alone in an object"}
+  else
+    .channels as $ch
+    | ([range(0; $ch | length) as $i | ($ch[$i] | notify_channel_error($i)) | select(. != null)] | first // null) as $e
+    | if $e != null then {error: $e}
+      else
+        ([$ch[].name] | group_by(.) | map(select(length > 1)) | first // null) as $d
+        | if $d != null then {error: "channel \($d[0]): name used twice"}
+          else {channels: ($ch | map({detail: "none"} + .))} end
+      end
+  end;
+
+# What `tabularium notify --test` sends.
+def test_payload: {source: "tabularium", detail: "none", text: "tabularium: test message", test: true};

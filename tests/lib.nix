@@ -193,7 +193,16 @@
   '';
   # CISA KEV answered from $FAKE_KEV; GitHub API answered from files: $FAKE_GH/<path after https://api.github.com/>.
   fakeCurl = pkgs.writeShellScriptBin "curl" ''
-    url=''${!#}
+    # A webhook gets its URL from a config on stdin (-K -); a URL in argv is a failure.
+    url=''${!#} config=""
+    for a in "$@"; do
+      if [ "$config" = next ]; then config=$a; fi
+      case "$a" in -K | --config) config=next ;; esac
+    done
+    if [ "$config" = - ]; then
+      url=$(${pkgs.gnused}/bin/sed -n 's/^url = "\(.*\)"$/\1/p')
+      is_webhook=true
+    fi
     case $url in
       https://www.cisa.gov/*)
         [ -n "''${FAKE_KEV:-}" ] && [ -f "$FAKE_KEV" ] || exit 22
@@ -201,9 +210,38 @@
         exit
         ;;
     esac
+    case $url in
+      https://api.github.com/*) ;;
+      *)
+        if [ "''${is_webhook:-}" != true ]; then
+          echo "fake curl: URL in argv" >&2
+          exit 97
+        fi
+        # A webhook: records the URL and the body, answers the status of $TMPDIR/webhook.status (default 200).
+        [ ! -e "$TMPDIR/webhook.fail" ] || exit 7
+        echo "$url" >>"$TMPDIR/webhook.urls"
+        body=""
+        while [ "$#" -gt 0 ]; do
+          case "$1" in --data-binary) body=$2; shift ;; esac
+          shift
+        done
+        case "$body" in
+          @-) cat >"$TMPDIR/webhook.body" ;;
+          @*) cp "''${body#@}" "$TMPDIR/webhook.body" ;;
+        esac
+        if [ -f "$TMPDIR/webhook.status" ]; then printf '%s' "$(cat "$TMPDIR/webhook.status")"; else printf 200; fi
+        exit 0
+        ;;
+    esac
     f=''${FAKE_GH:-}/''${url#https://api.github.com/}
     [ -n "''${FAKE_GH:-}" ] && [ -f "$f" ] || exit 22
     cat "$f"
+  '';
+  # sendmail -t: writes its arguments and stdin to $TMPDIR/sendmail.log; exits 75 when $TMPDIR/sendmail.fail exists.
+  # Not a runtime input of the script: the real one is looked up on the caller's PATH.
+  fakeSendmail = pkgs.writeShellScriptBin "sendmail" ''
+    { echo "args: $*"; cat; } >"$TMPDIR/sendmail.log"
+    [ ! -e "$TMPDIR/sendmail.fail" ] || exit 75
   '';
   tabularium = pkgs.writeShellApplication {
     name = "tabularium";
@@ -219,11 +257,11 @@
     text = builtins.readFile ../src/tabularium.sh;
   };
 in {
-  inherit tabularium;
+  inherit tabularium fakeSendmail;
 
   # A fresh git repository named `nixos` (branch main) with one committed flake.nix, then `script`.
   mkTest = name: script:
-    pkgs.runCommand "tabularium-${name}" {nativeBuildInputs = with pkgs; [git jq tabularium];} ''
+    pkgs.runCommand "tabularium-${name}" {nativeBuildInputs = with pkgs; [git jq tabularium fakeSendmail];} ''
       export HOME=$TMPDIR TABULARIUM_STORE=$TMPDIR/store
       mkdir -p $TMPDIR/nixos && cd $TMPDIR/nixos
       git init -q -b main
