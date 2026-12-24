@@ -135,7 +135,7 @@ Consequences (designer's notes):
 | Host SBOM | **bombon** (nikstur) | CycloneDX, PURL from nixpkgs `meta.identifiers`, records patches |
 | Container SBOM | **syft** on the images declared in `virtualisation.oci-containers`, matched by **grype** | CycloneDX cached by digest; done 2026-12-20, [images.md](images.md) |
 | CVE | **vulnxscan** (tiiuae/sbomnix: grype + OSV + vulnix, nixpkgs patch detection) | Local DBs + OSV API; chosen over grype alone in lot 4 |
-| VEX | **OpenVEX** files, written with **vexctl**, fed to `grype --vex` | No Nix tool emits VEX; statements are authored by hand |
+| VEX | **OpenVEX** files, written by `tabularium except` (plain OpenVEX, with `jq`) and applied by `tabularium urgent`; `vexctl` can still edit them | No Nix tool emits VEX; not fed to `grype --vex` (images only, and a rescan per statement), see [exceptions.md](exceptions.md) |
 | Lock freshness | **flake-checker** (DeterminateSystems), or read `flake.lock` directly | |
 
 Known limits to plan around: CVE matching on Nix packages relies on CPE and
@@ -190,7 +190,10 @@ Each lot is usable on its own.
    state declares (syft, grype), `urgent` judges them with the same rule and
    a list of its own (`severe, no image fix`), see
    [spec](superpowers/specs/2026-12-20-images-design.md) and [images.md](images.md).
-   Next: the exceptions (OpenVEX, "seen, later"), then the `update` state with every input.
+   Exceptions on one CVE **done** (2026-12-20): `tabularium except` writes OpenVEX
+   (does not concern us, seen later with a review date), `urgent` applies them, see
+   [spec](superpowers/specs/2026-12-20-exceptions-design.md) and [exceptions.md](exceptions.md).
+   Next: the `update` state with every input.
 
 ## Open questions (owner)
 

@@ -132,6 +132,7 @@ unknown is judged exposed.
 | Not fixed by deploy, severity ≥ 9, container exposed, not in KEV | `severe, no image fix` |
 | Not fixed by deploy, severity ≥ 9, container exposed, not in KEV, grype `wont-fix` on every package of the CVE | counted apart (`will not fix`), out of the figure; the export and the site list keep it |
 | Not fixed by deploy, severity ≥ 9, container not exposed | not listed |
+| Excepted by the owner (`tabularium except <host> <CVE> --container <name> …`) | leaves its list for `excepted`, see [exceptions.md](exceptions.md) |
 | Container removed by `main` | not listed |
 | Deployed image not scanned | nothing claimed; `[N images not scanned]` |
 | Images declared, none scanned (`--no-images`, every image failed) | `severe, no image fix` is `?`, `urgent <host>` says `severe, no image fix: ? (no image scanned)`; one scanned image keeps the figure |

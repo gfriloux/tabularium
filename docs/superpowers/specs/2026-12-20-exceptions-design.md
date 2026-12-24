@@ -1,6 +1,7 @@
 # Exceptions on one CVE — design
 
-Status: draft, waiting for the owner's approval (2026-12-20). Piece C of
+Status: approved by the owner (2026-12-20), built; amended where the build
+taught something (last section). Piece C of
 `docs/superpowers/specs/2026-12-15-exposure-design.md` (A exposure, done;
 B images, done; C this document).
 
@@ -277,3 +278,22 @@ split).
 | A passed review date makes the stored figures outdated in `status` and on the site | The first anti-goal: a "later" must not outlive its date because nobody reran `urgent` |
 | Counts are entries, not statements | The figures sit next to lists of entries |
 | A CVE with mixed fix states stays counted | One package of it can still be fixed |
+
+## Amended while building
+
+Documented as built in [exceptions.md](../../exceptions.md).
+
+| Spec | Built |
+|---|---|
+| `exceptions.statements`: number of statements read | 0 for a host without document, null for an unreadable one |
+| `urgent <host>`, `excepted (N):`: one line per CVE and place | A host entry is one line per entry (a package and version each); image entries are one line per CVE and container, the packages joined (unless their exceptions differ) |
+| `--list`: CVE, where, package, gesture, reason, review date, state | A leading column, the statement's index in the document, no header; an invalid statement shows `invalid (<why>)`; `matches nothing` needs an `urgent` export covering the host, else a valid statement is `active` |
+| `except` refuses only bad arguments (64) | Also exit 1 when no deployment is recorded for the host and when the host's document is unreadable; a reason with a newline is refused (64); today is a valid review date |
+| Warning for a statement that matches nothing | `tabularium: nothing matches <CVE> on <container or host> in the last urgent export`, one per product, only when the export covers the host |
+| `src/jq/vex.jq` free to share helpers | jq 1.8.2 aborts (`expand_call_arglist: Unknown function type`) when a module reached through another module (`status.jq` → `urgency.jq` → `vex.jq`) has a top-level function calling a top-level function of the same module: `vex_statements` spells the host IRI prefix itself, no call between the top-level definitions |
+| Fixtures of `tests/urgent.nix` | Shared with `tests/except.nix` in `tests/urgent-prelude.nix` |
+| `tests/vex-jq.nix` not planned | `src/jq/vex.jq` alone |
+| `status` and the site show the same cells | The `status` overview has no `excepted` column (a line of `status <host>`, a column of `urgent`); the fleet page of the site has one |
+
+Known limits kept: no command removes a statement; two concurrent `except`
+runs can lose an update (read, append, rename).
