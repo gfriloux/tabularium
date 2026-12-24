@@ -10,12 +10,27 @@ pub struct Store {
     pub warnings: Vec<String>,
 }
 
+impl Store {
+    /// The generation day of the site, from `now` (`YYYYMMDDTHHMMSSZ`).
+    pub fn set_today(&mut self, now: &str) {
+        let today = match (now.get(0..4), now.get(4..6), now.get(6..8)) {
+            (Some(y), Some(m), Some(d)) => format!("{y}-{m}-{d}"),
+            _ => String::new(),
+        };
+        for repo in &mut self.repos {
+            repo.today = today.clone();
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Repo {
     pub name: String,
     pub freshness: Option<Freshness>,
     /// The newest readable `urgency/*.json`.
     pub urgency: Option<Urgency>,
+    /// Generation day (`YYYY-MM-DD`), empty until `Store::set_today`: review dates are compared with it.
+    pub today: String,
     /// Sorted by name.
     pub hosts: Vec<Host>,
 }
@@ -162,6 +177,29 @@ pub struct UrgentEntry {
     /// `fixed`, `not-fixed`, `wont-fix` or `unknown` (`severeNoImageFix` only).
     pub fix: Option<String>,
     pub fix_unknown: bool,
+    /// What excepts the entry (`excepted` only).
+    pub exception: Option<Exception>,
+    /// Review date of the latest expired exception that matches the entry.
+    pub exception_expired: Option<String>,
+}
+
+/// The statement that excepts an entry.
+#[derive(Debug, Clone)]
+pub struct Exception {
+    /// `not_affected` or `later`.
+    pub kind: String,
+    pub justification: Option<String>,
+    pub reason: Option<String>,
+    pub review_by: Option<String>,
+}
+
+/// What the exceptions document of a host said, as the urgency export records it.
+#[derive(Debug, Clone, Default)]
+pub struct Exceptions {
+    pub unreadable: bool,
+    /// (statement index, CVE named, why)
+    pub invalid: Vec<(usize, Option<String>, String)>,
+    pub next_review: Option<String>,
 }
 
 /// One line of the exposure of a configuration.
@@ -190,6 +228,9 @@ pub struct HostUrgency {
     pub severe_not_exposed: Vec<UrgentEntry>,
     /// `None` for a scan without images.
     pub severe_no_image_fix: Option<Vec<UrgentEntry>>,
+    /// Entries an exception removed from the lists; empty for an export without exceptions.
+    pub excepted: Vec<UrgentEntry>,
+    pub exceptions: Exceptions,
     /// `None` when the export predates exposure (field absent).
     pub exposure_known: Option<bool>,
     pub exposure_entries: Option<Vec<ExposureEntry>>,

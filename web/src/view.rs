@@ -97,13 +97,24 @@ pub enum UrgencyState<'a> {
     Current(&'a HostUrgency),
 }
 
+/// A review date of the host's exceptions is before the generation day (the review day itself is not past), as `review_passed` in `status.jq`.
+fn review_passed(repo: &Repo, u: &HostUrgency) -> bool {
+    !repo.today.is_empty()
+        && u.exceptions
+            .next_review
+            .as_deref()
+            .is_some_and(|d| d < repo.today.as_str())
+}
+
 pub fn urgency_state<'a>(repo: &'a Repo, host: &Host) -> UrgencyState<'a> {
     let Some(u) = repo.urgency.as_ref().and_then(|u| u.hosts.get(&host.name)) else {
         return UrgencyState::Absent;
     };
     if scan_status(host) == ScanStatus::Stale {
         UrgencyState::Stale
-    } else if u.scan.as_deref() != host.scan.as_ref().map(|s| s.generated_at.as_str()) {
+    } else if u.scan.as_deref() != host.scan.as_ref().map(|s| s.generated_at.as_str())
+        || review_passed(repo, u)
+    {
         UrgencyState::Outdated
     } else {
         UrgencyState::Current(u)
@@ -160,6 +171,57 @@ pub fn severe_cell(repo: &Repo, host: &Host) -> String {
             } else {
                 u.severe_not_exposed.len().to_string()
             }
+        }
+    }
+}
+
+/// Entries in the unit of the lists: a host entry once, an image entry once per container and CVE, as `entry_count` in `urgency.jq`.
+fn entry_count<'a>(list: impl Iterator<Item = &'a UrgentEntry>) -> usize {
+    let mut host = 0;
+    let mut images = std::collections::BTreeSet::new();
+    for e in list {
+        match &e.image {
+            None => host += 1,
+            Some(i) => {
+                images.insert((i.as_str(), e.id.as_str()));
+            }
+        }
+    }
+    host + images.len()
+}
+
+/// Entries excepted, as `excepted_count` in `urgency.jq`.
+pub fn excepted_count(u: &HostUrgency) -> usize {
+    entry_count(u.excepted.iter())
+}
+
+/// Entries of the four lists whose only matching statements have expired, as `expired_count` in `urgency.jq`.
+fn expired_count(u: &HostUrgency) -> usize {
+    entry_count(
+        u.urgent
+            .iter()
+            .chain(&u.severe_not_exposed)
+            .chain(u.severe_no_image_fix.iter().flatten())
+            .chain(&u.exploited_no_fix)
+            .filter(|e| e.exception_expired.is_some()),
+    )
+}
+
+/// The `excepted` cell as text, the one of `excepted_cell` in `urgency.jq`.
+pub fn excepted_cell(repo: &Repo, host: &Host) -> String {
+    match urgency_state(repo, host) {
+        UrgencyState::Absent | UrgencyState::Stale => "?".to_string(),
+        UrgencyState::Outdated => "-".to_string(),
+        UrgencyState::Current(u) => {
+            if u.coverage != "covered" || u.exceptions.unreadable {
+                return "?".to_string();
+            }
+            let mut s = excepted_count(u).to_string();
+            let expired = expired_count(u);
+            if expired > 0 {
+                s.push_str(&format!(" [{expired} expired]"));
+            }
+            s
         }
     }
 }
@@ -444,6 +506,7 @@ mod tests {
             name: "r".into(),
             freshness: Some(freshness),
             urgency: None,
+            today: String::new(),
             hosts: vec![host.clone()],
         };
         (repo, host)

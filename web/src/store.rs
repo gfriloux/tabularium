@@ -135,6 +135,7 @@ fn load_repo(name: &str, dir: &Path, warnings: &mut Vec<String>) -> Option<Repo>
         name: name.to_string(),
         freshness: load_freshness(&dir.join("freshness"), warnings),
         urgency: load_urgency(&dir.join("urgency"), warnings),
+        today: String::new(),
         hosts: hosts.into_values().collect(),
     })
 }
@@ -480,6 +481,33 @@ fn host_urgency(v: &Value) -> HostUrgency {
             .and_then(Value::as_array)
             .map(|a| a.iter().filter_map(urgent_entry).collect()),
         images: images(v.get("images")),
+        excepted: entries("excepted"),
+        exceptions: exceptions(v.get("exceptions")),
+    }
+}
+
+fn exceptions(v: Option<&Value>) -> Exceptions {
+    let Some(v) = v.filter(|v| v.is_object()) else {
+        return Exceptions::default();
+    };
+    Exceptions {
+        unreadable: v.get("unreadable").and_then(Value::as_bool) == Some(true),
+        invalid: v
+            .get("invalid")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|i| {
+                        Some((
+                            usize::try_from(i.get("index")?.as_u64()?).ok()?,
+                            str_of(i, "vulnerability"),
+                            str_of(i, "why")?,
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        next_review: str_of(v, "nextReview"),
     }
 }
 
@@ -528,6 +556,18 @@ fn urgent_entry(v: &Value) -> Option<UrgentEntry> {
         image: str_of(v, "image"),
         fix: str_of(v, "fix"),
         fix_unknown: v.get("fixUnknown").and_then(Value::as_bool) == Some(true),
+        exception: v
+            .get("exception")
+            .filter(|e| e.is_object())
+            .and_then(|e| {
+                Some(Exception {
+                    kind: str_of(e, "kind")?,
+                    justification: str_of(e, "justification"),
+                    reason: str_of(e, "reason"),
+                    review_by: str_of(e, "reviewBy"),
+                })
+            }),
+        exception_expired: str_of(v, "exceptionExpired"),
     })
 }
 

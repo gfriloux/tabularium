@@ -910,3 +910,138 @@ fn no_image_scanned_makes_the_no_fix_figure_unknown() {
     );
     assert!(!p.contains("id=\"no-image-fix\""), "{p}");
 }
+
+const EXCEPTED_COL: usize = 7;
+
+const NOT_AFFECTED: &str = r#"{"id":"CVE-2026-71","package":"zlib","version":"1.0","severity":9.1,"exception":{"kind":"not_affected","justification":"vulnerable_code_not_in_execute_path","reason":"only <script>alert(1)</script> built","reviewBy":null,"from":"skitarii.openvex.json"}}"#;
+const LATER: &str = r#"{"id":"CVE-2026-72","package":"curl","version":"8.0","severity":7.5,"image":"web","exception":{"kind":"later","justification":null,"reason":null,"reviewBy":"2026-12-24","from":"skitarii.openvex.json"}}"#;
+const LATER_AGAIN: &str = r#"{"id":"CVE-2026-72","package":"openssl","version":"3.0","severity":7.5,"image":"web","exception":{"kind":"later","justification":null,"reason":null,"reviewBy":"2026-12-24","from":"skitarii.openvex.json"}}"#;
+
+/// A covered host with exception fields; `extra` is a list of JSON members.
+fn excepted_host(extra: &str) -> String {
+    format!(
+        r#"{{"scan":"{SCAN}","scanAgeDays":23,"coverage":"covered","unknown":[],"degraded":[],"urgent":[],"exploitedNoFix":[],{extra}}}"#
+    )
+}
+
+fn with_host(host: &str) -> Fixture {
+    let f = Fixture::new();
+    scanned(&f);
+    f.urgency("nixos", "20261201T100000Z", &predicate(host, KEV));
+    f
+}
+
+#[test]
+fn fleet_shows_the_excepted_count_and_links_to_the_table() {
+    let host = excepted_host(&format!(
+        r#""excepted":[{NOT_AFFECTED},{LATER},{LATER_AGAIN}],"exceptions":{{"file":"skitarii.openvex.json","unreadable":false,"statements":2,"invalid":[],"nextReview":"2026-12-24"}}"#
+    ));
+    let r = row(&with_host(&host).generate().read("index.html"), "skitarii");
+    // Image entries count once per container and CVE.
+    assert_eq!(cells(&r)[EXCEPTED_COL], "2", "{r}");
+    assert!(
+        r.contains("<a href=\"host/nixos/skitarii.html#excepted\">2</a>"),
+        "{r}"
+    );
+}
+
+#[test]
+fn an_export_without_excepted_shows_zero() {
+    let r = row(
+        &with_host(&excepted_host(r#""x":0"#))
+            .generate()
+            .read("index.html"),
+        "skitarii",
+    );
+    assert_eq!(cells(&r)[EXCEPTED_COL], "0", "{r}");
+    let p = with_host(&excepted_host(r#""x":0"#))
+        .generate()
+        .read("host/nixos/skitarii.html");
+    assert!(p.contains("<h3 id=\"excepted\">excepted (0)</h3>"), "{p}");
+}
+
+#[test]
+fn host_page_lists_one_row_per_excepted_entry_with_its_gesture() {
+    let host = excepted_host(&format!(
+        r#""excepted":[{NOT_AFFECTED},{LATER},{LATER_AGAIN}],"exceptions":{{"file":"skitarii.openvex.json","unreadable":false,"statements":2,"invalid":[{{"index":1,"vulnerability":"CVE-2026-73","why":"no <product>"}},{{"index":2,"vulnerability":null,"why":"no vulnerability"}}],"nextReview":"2026-12-24"}}"#
+    ));
+    let p = with_host(&host)
+        .generate()
+        .read("host/nixos/skitarii.html");
+    assert!(p.contains("<h3 id=\"excepted\">excepted (2)</h3>"), "{p}");
+    assert!(p.contains("not affected (vulnerable_code_not_in_execute_path)"), "{p}");
+    assert!(p.contains("later until 2026-12-24"), "{p}");
+    assert!(p.contains("<td>2026-12-24</td>"), "{p}");
+    // One row per entry: the two packages of the container have their own.
+    assert!(p.contains(">curl<") && p.contains(">openssl<"), "{p}");
+    assert_eq!(p.matches("id=\"excepted-table\"").count(), 1, "{p}");
+    assert!(
+        p.contains("<p>exceptions: statement 1 invalid (no &lt;product&gt;) CVE-2026-73</p>"),
+        "{p}"
+    );
+    assert!(
+        p.contains("<p>exceptions: statement 2 invalid (no vulnerability)</p>"),
+        "{p}"
+    );
+}
+
+#[test]
+fn a_reason_is_escaped() {
+    let host = excepted_host(&format!(r#""excepted":[{NOT_AFFECTED}],"exceptions":{{"unreadable":false,"invalid":[]}}"#));
+    let p = with_host(&host)
+        .generate()
+        .read("host/nixos/skitarii.html");
+    assert!(p.contains("only &lt;script&gt;alert(1)&lt;/script&gt; built"), "{p}");
+    assert!(!p.contains("<script>alert"), "{p}");
+}
+
+#[test]
+fn unreadable_exceptions_are_unknown_never_zero() {
+    let host = excepted_host(
+        r#""excepted":[],"exceptions":{"file":"skitarii.openvex.json","unreadable":true,"statements":null,"invalid":[],"nextReview":null}"#,
+    );
+    let f = with_host(&host);
+    let site = f.generate();
+    let r = row(&site.read("index.html"), "skitarii");
+    assert_eq!(cells(&r)[EXCEPTED_COL], "?", "{r}");
+    let p = site.read("host/nixos/skitarii.html");
+    assert!(p.contains("excepted: ? (exceptions unreadable)"), "{p}");
+    assert!(!p.contains("id=\"excepted-table\""), "{p}");
+}
+
+#[test]
+fn an_expired_exception_marks_the_cell_and_the_other_tables() {
+    let expired = r#","exceptionExpired":"2026-11-30""#;
+    let host = format!(
+        r#"{{"scan":"{SCAN}","coverage":"covered","unknown":[],"degraded":[],"urgent":[{}],"exploitedNoFix":[],"severeNoImageFix":[{}],"exposure":"known","severeNotExposed":[],"exposureEntries":[],"excepted":[],"exceptions":{{"unreadable":false,"invalid":[],"nextReview":null}}}}"#,
+        urgent_entry(URGENT_ID, "bind").replacen('}', &format!("{expired}}}"), 1),
+        entry("CVE-2026-74", "curl", "9.1", &format!(r#","image":"web","fix":"fixed"{expired}"#)),
+    );
+    let f = with_host(&host);
+    let site = f.generate();
+    let r = row(&site.read("index.html"), "skitarii");
+    assert_eq!(cells(&r)[EXCEPTED_COL], "0 [2 expired]", "{r}");
+    let p = site.read("host/nixos/skitarii.html");
+    assert_eq!(p.matches("[exception expired 2026-11-30]").count(), 2, "{p}");
+}
+
+#[test]
+fn a_review_date_before_the_generation_day_makes_the_figures_outdated() {
+    // The site is generated on 2026-12-05.
+    let make = |next: &str| {
+        with_host(&excepted_host(&format!(
+            r#""excepted":[{LATER}],"exceptions":{{"unreadable":false,"invalid":[],"nextReview":"{next}"}}"#
+        )))
+    };
+    let r = row(&make("2026-12-04").generate().read("index.html"), "skitarii");
+    let c = cells(&r);
+    assert_eq!(c[URGENT_COL], "outdated (tabularium urgent)", "{r}");
+    assert_eq!(c[SEVERE_COL], "-", "{r}");
+    assert_eq!(c[NO_FIX_COL], "-", "{r}");
+    assert_eq!(c[EXPLOITED_COL], "-", "{r}");
+    assert_eq!(c[EXCEPTED_COL], "-", "{r}");
+    // The review day itself is not past.
+    let r = row(&make("2026-12-05").generate().read("index.html"), "skitarii");
+    assert_eq!(cells(&r)[EXCEPTED_COL], "1", "{r}");
+    assert_eq!(cells(&r)[URGENT_COL], "0", "{r}");
+}

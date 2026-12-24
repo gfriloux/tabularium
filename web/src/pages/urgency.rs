@@ -32,6 +32,16 @@ const NO_FIX_HEAD: [(&str, bool); 6] = [
     ("fix", false),
 ];
 
+const EXCEPTED_HEAD: [(&str, bool); 7] = [
+    ("severity", true),
+    ("CVE", false),
+    ("container", false),
+    ("package", false),
+    ("gesture", false),
+    ("reason", false),
+    ("review date", false),
+];
+
 const EXPOSURE_HEAD: [(&str, bool); 4] = [
     ("name", false),
     ("exposure", false),
@@ -90,7 +100,7 @@ fn rows(
             let mut cells = vec![
                 severity_html(e.severity),
                 cve_link(&e.id),
-                esc(&entry_package(e)),
+                format!("{}{}", esc(&entry_package(e)), expired_html(e)),
                 esc(&e.version),
             ];
             if with_action {
@@ -100,6 +110,58 @@ fn rows(
             cells
         })
         .collect()
+}
+
+/// ` [exception expired <date>]` after the package of an entry whose only matching exceptions have expired.
+fn expired_html(e: &UrgentEntry) -> String {
+    match &e.exception_expired {
+        Some(d) => marks_html(&[&format!("[exception expired {d}]")]),
+        None => String::new(),
+    }
+}
+
+/// What an exception says, as `exception_text` in `urgent-report.jq` without the reason.
+fn gesture(x: &Exception) -> String {
+    if x.kind == "not_affected" {
+        format!("not affected ({})", x.justification.as_deref().unwrap_or(""))
+    } else {
+        format!("later until {}", x.review_by.as_deref().unwrap_or(""))
+    }
+}
+
+/// The `excepted` table, or the sentence saying the document did not read; then one line per invalid statement.
+fn excepted(u: &HostUrgency) -> String {
+    if u.exceptions.unreadable {
+        return p("excepted: ? (exceptions unreadable)");
+    }
+    let rows: Vec<Vec<String>> = u
+        .excepted
+        .iter()
+        .filter_map(|e| {
+            let x = e.exception.as_ref()?;
+            Some(vec![
+                severity_html(e.severity),
+                cve_link(&e.id),
+                esc(e.image.as_deref().unwrap_or("")),
+                esc(&e.package),
+                esc(&gesture(x)),
+                esc(x.reason.as_deref().unwrap_or("")),
+                esc(x.review_by.as_deref().unwrap_or("-")),
+            ])
+        })
+        .collect();
+    let mut out = vec![format!(
+        "<h3 id=\"excepted\">excepted ({})</h3>\n{}",
+        excepted_count(u),
+        table("excepted-table", &EXCEPTED_HEAD, &rows)
+    )];
+    out.extend(u.exceptions.invalid.iter().map(|(index, cve, why)| {
+        let named = cve.as_ref().map_or(String::new(), |c| format!(" {c}"));
+        p(&format!(
+            "exceptions: statement {index} invalid ({why}){named}"
+        ))
+    }));
+    out.join("\n")
 }
 
 /// `<container>: <package>` for an entry that comes from an image, as `entry_text` in `urgent-report.jq`.
@@ -145,7 +207,7 @@ fn no_image_fix(repo: &Repo, host: &Host, u: &HostUrgency) -> String {
                 severity_html(e.severity),
                 cve_link(&e.id),
                 esc(e.image.as_deref().unwrap_or("")),
-                esc(&e.package),
+                format!("{}{}", esc(&e.package), expired_html(e)),
                 esc(&e.version),
                 esc(fix_text(e)),
             ]
@@ -325,6 +387,7 @@ pub fn section(repo: &Repo, host: &Host) -> String {
         severe(repo, host, u),
         no_image_fix(repo, host, u),
         exploited,
+        excepted(u),
     ];
     if let Some(entries) = &u.exposure_entries {
         out.push(exposure_table(entries, u.exposure_known == Some(true)));
