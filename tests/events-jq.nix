@@ -94,10 +94,11 @@ in {
       events(${seenA}; .b) == []'';
   resolved =
     check "events-resolved" {
-      a = one [a1 a2] [];
+      a = one [a1 a2] [x1];
       b = one [a2] [];
     } ''
-      events(${seenA}; .b) as $e | $e == [{host: "skitarii", kind: "resolved", list: "urgent", id: "CVE-2026-1", image: null, packages: ["openssl"], severity: null}]
+      events(${seenA}; .b) as $e | $e == [{host: "skitarii", kind: "resolved", list: "urgent", id: "CVE-2026-1", image: null, packages: ["openssl"], severity: null},
+        {host: "skitarii", kind: "resolved", list: "exploitedNoFix", id: "CVE-2026-24", image: "web", packages: [], severity: null}]
       and ($e | worse) == []'';
   expired_other_list =
     check "events-expired-other-list" {
@@ -176,10 +177,19 @@ in {
       };
     } ''
       events(null; .a) as $e | ($e | length) == 1 and seen(null; .a; "a.json").hosts.skitarii.exploited == []'';
-  bad_state = check "events-bad-state" {a = one [a1] [x1];} ''
-    .a as $a | events(null; $a) as $e
-    | events("x"; $a) == $e and events([]; $a) == $e and events({}; $a) == $e
-    and ([("x", [], {}, null) | state_ok] == [false, false, false, false])'';
+  bad_state =
+    check "events-bad-state" {
+      a = one [a1] [x1];
+      b = pred true {skitarii = host {coverage = "stale";};};
+    } ''
+      .a as $a | .b as $b | events(null; $a) as $e
+      | events("x"; $a) == $e and events([]; $a) == $e and events({}; $a) == $e
+      and ([("x", [], {}, null) | state_ok] == [false, false, false, false])
+      and ([{generatedAt: "t", hosts: {skitarii: "x"}}, {generatedAt: "t", hosts: {skitarii: {urgent: "x", exploited: 3, unknown: 4}}},
+            {generatedAt: "t", hosts: {skitarii: {urgent: [1, "y"], exploited: [null], expired: {}}}}]
+           | all(.[]; events(.; $a) == $e and seen(.; $a; "a.json") == seen(null; $a; "a.json")))
+      and ([{generatedAt: "t", hosts: {skitarii: "x"}}, {generatedAt: "t", hosts: {skitarii: {urgent: [1, "y"], exploited: "z", unknown: 4}}}]
+           | all(.[]; seen(.; $b; "b.json").hosts.skitarii == {urgent: [], exploited: [], expired: [], unknown: "stale"}))'';
   order =
     check "events-order" {
       a =
@@ -214,6 +224,6 @@ in {
         == [["a", "urgent", "CVE-2026-4"], ["a", "urgent", "CVE-2026-5"], ["a", "urgent", "CVE-2026-3"], ["a", "exploited", "CVE-2026-24"], ["a", "expired", "CVE-2026-22"], ["b", "unknown", "stale"]]
       and (events(seen(null; .c; "c.json"); .f) | map(.kind)) == ["unknown", "urgent", "exploited", "expired", "resolved", "resolved", "resolved", "resolved"]'';
   host_unknown = check "host-unknown" {
-    h = [(host {coverage = "stale";}) (host {unknown = ["deploy"];}) (host {exceptions = {unreadable = true;};}) (host {})];
-  } ''.h | map(host_unknown) == ["stale", "comparison unknown", "exceptions unreadable", null]'';
+    h = [(host {coverage = "stale";}) (host {unknown = ["deploy"];}) (host {exceptions = {unreadable = true;};}) (host {}) (host {} // {coverage = null;})];
+  } ''.h | map(host_unknown) == ["stale", "comparison unknown", "exceptions unreadable", null, "unknown"]'';
 }

@@ -246,7 +246,7 @@ def urgency($kev; $now; $repo): urgency($kev; $now; $repo; {});
 
 # Why one host of the predicate is unknown (coverage, an unknown comparison, unreadable exceptions), else null.
 def host_unknown:
-  if .coverage != "covered" then .coverage
+  if .coverage != "covered" then (.coverage // "unknown")
   elif (.unknown | length) > 0 then "comparison unknown"
   elif (.exceptions | type) == "object" and .exceptions.unreadable == true then "exceptions unreadable"
   else null end;

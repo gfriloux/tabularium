@@ -28,11 +28,12 @@ def ev_expired_groups($list):
 
 def ev_expired_all: ev_expired_groups("severeNotExposed") + ev_expired_groups("severeNoImageFix");
 
-# What a host's state holds for it: the three key lists and why it was unknown.
+# What a host's state holds for it: the three key lists (arrays of arrays, anything else read as empty) and why it was unknown.
 def ev_host_state($state; $name):
-  ($state.hosts[$name]? // {}) as $h
-  | {urgent: ($h.urgent // []), exploited: ($h.exploited // []), expired: ($h.expired // []),
-     unknown: ($h.unknown // null)};
+  ($state.hosts[$name]? | if type == "object" then . else {} end) as $h
+  | def keys_of($k): $h[$k] | if type == "array" then map(select(type == "array")) else [] end;
+  {urgent: keys_of("urgent"), exploited: keys_of("exploited"), expired: keys_of("expired"),
+   unknown: ($h.unknown | if type == "string" then . else null end)};
 
 def ev_reliable($kev): .coverage == "covered" and $kev;
 
@@ -71,7 +72,7 @@ def ev_host($name; $state; $kev):
                 packages: (.packages | map(clean)), severity: (.severity | if . == null then null else clean end),
                 list: .list, date: .expired}]
           + ev_resolved($name; "urgent"; $s.urgent; .urgent)
-          + ev_resolved($name; "exploited"; $s.exploited; .exploitedNoFix))
+          + ev_resolved($name; "exploitedNoFix"; $s.exploited; .exploitedNoFix))
        else [] end)
   | ev_sort;
 
