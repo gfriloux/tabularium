@@ -157,7 +157,7 @@ def notify_channel_error($i):
     elif .type == "webhook" and (has("url") or has("urlFile") | not) then "\($c): url or urlFile needed"
     elif .type == "webhook" and has("url") and ((.url | type) != "string" or (.url | test("\\Ahttps?://[^[:cntrl:][:space:]\"\\\\]+\\z") | not)) then "\($c): url must be http or https"
     elif .type == "webhook" and has("urlFile") and ((.urlFile | type) != "string" or .urlFile == "") then "\($c): urlFile must be a path"
-    elif .type == "command" and (((.command | type) != "array") or (.command | length) == 0 or (.command | all(type == "string") | not)) then "\($c): command must be a non-empty array of strings"
+    elif .type == "command" and (((.command | type) != "array") or (.command | length) == 0 or (.command | all(type == "string" and (test("[[:cntrl:]]") | not)) | not)) then "\($c): command must be a non-empty array of strings without control characters"
     else null end;
 
 # The channels of a parsed notify.json with defaults filled, or {error: <why>}; the why never holds a URL.

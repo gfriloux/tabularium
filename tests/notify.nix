@@ -15,7 +15,10 @@
       }
       # nothing_sent: no webhook, no mail, no command run.
       nothing_sent() {
-        [ ! -e $TMPDIR/webhook.urls ] && [ ! -e $TMPDIR/sendmail.log ] && [ ! -e $TMPDIR/hook.in ]
+        local f
+        for f in webhook.urls sendmail.log hook.in; do
+          if [ -e $TMPDIR/$f ]; then echo "unexpected $f" >&2; exit 1; fi
+        done
       }
       hook=$TMPDIR/hook.sh
       printf '#!${pkgs.runtimeShell}\ncat >$TMPDIR/hook.in\n' >$hook
@@ -52,6 +55,11 @@ in {
       nothing_sent
     }
     refused 'not json'
+    refused ""
+    refused '{} {}'
+    refused '{"channels":[]} {"channels":[]}'
+    refused '{"channels":[{"name":"a","type":"command","command":["x\u0000y"]}]}'
+    refused '{"channels":[{"name":"a","type":"command","command":["x\ny"]}]}'
     refused '{"channels":{}}'
     refused '{"channels":[],"extra":1}'
     refused '{"channels":[{"type":"command","command":["x"]}]}'
@@ -105,7 +113,7 @@ in {
     grep -Eq '^hook +command +delivered$' stdout
     # columns aligned: every line has its type at the same offset
     [ "$(sed -n 1p stdout | grep -bo mail | cut -d: -f1)" = "$(sed -n 2p stdout | grep -bo webhook | cut -d: -f1)" ]
-    grep -q '^args: -t$' $TMPDIR/sendmail.log
+    grep -q '^args: -t -i$' $TMPDIR/sendmail.log
     grep -q '^To: owner@example.org, ops@example.org$' $TMPDIR/sendmail.log
     grep -q '^From: tabularium@example.org$' $TMPDIR/sendmail.log
     grep -q '^Subject: tabularium: test message$' $TMPDIR/sendmail.log
@@ -129,7 +137,7 @@ in {
     grep -Eq '^team +webhook +delivered$' stdout
     [ "$(wc -l <stdout)" = 1 ]
     [ -e $TMPDIR/webhook.urls ]
-    [ ! -e $TMPDIR/sendmail.log ] && [ ! -e $TMPDIR/hook.in ]
+    if [ -e $TMPDIR/sendmail.log ] || [ -e $TMPDIR/hook.in ]; then exit 1; fi
     rm $TMPDIR/webhook.urls
     run notify --test nobody
     [ $rc = 1 ]

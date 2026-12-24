@@ -1263,7 +1263,7 @@ notify_load() {
     echo "tabularium: notify: $file: no such file" >&2
     exit 1
   fi
-  if ! jq -c -L "$TABULARIUM_JQ" 'include "urgency"; include "events"; notify_config' "$file" >"$out.config" 2>/dev/null; then
+  if ! jq -c -s -L "$TABULARIUM_JQ" 'include "urgency"; include "events"; if length != 1 then {error: "not JSON"} else .[0] | notify_config end' "$file" >"$out.config" 2>/dev/null; then
     echo "tabularium: notify: $file: not JSON" >&2
     exit 1
   fi
@@ -1295,7 +1295,7 @@ notify_deliver() {
         "Subject: \(if $p[0].test then "tabularium: test message" else "tabularium: news on \($p[0].hosts) hosts" end)\n",
         "MIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\n\n",
         $p[0].text, "\n"' "$channel" >"$channel.mail"
-      sendmail -t <"$channel.mail" || rc=$?
+      sendmail -t -i <"$channel.mail" || rc=$?
       if [ "$rc" -ne 0 ]; then
         NOTIFY_WHY="exit $rc"
         return 1
