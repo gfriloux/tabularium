@@ -156,7 +156,7 @@ in {
     done
     same wary 5 2
     same keen 5 '?'
-    grep -Eq '^wary +1 +2 +\? +0 +2026-11-08 10:27 \[6 images not scanned\]$' urgent.txt
+    grep -Eq '^wary +1 +2 +\? +0 +0 +2026-11-08 10:27 \[6 images not scanned\]$' urgent.txt
     case "$(cell wary 11)" in '2026-11-08 10:27 [6 images not scanned]') ;; *) echo "wary scanned: $(cell wary 11)" >&2; exit 1 ;; esac
     case "$(cell keen 11)" in *'images not scanned'*) echo "keen has no images marker" >&2; exit 1 ;; esac
     grep -q 'urgency computed 2026-11-09 12:00, KEV catalogue 2026.12.04' $TMPDIR/site/index.html
@@ -177,7 +177,7 @@ in {
     test "$(urgent_nofix wary)" = "$(cell wary 6)"
     same wary 6 '?'
     same keen 6 '?'
-    grep -Eq '^imaged +1 +0 +1 +0 +2026-11-08 10:27 \[1 image not scanned\]$' urgent.txt
+    grep -Eq '^imaged +1 +0 +1 +0 +0 +2026-11-08 10:27 \[1 image not scanned\]$' urgent.txt
     grep -Eq '^imaged .* 2026-11-08 10:27 \[1 image not scanned\]$' status
     same imaged 11 '2026-11-08 10:27 [1 image not scanned]'
     grep -q 'href="host/nixos/imaged.html#no-image-fix"' $TMPDIR/site/index.html

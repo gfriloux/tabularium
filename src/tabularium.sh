@@ -964,10 +964,26 @@ status_input() {
             elif $k.kind == "urgency" then .urgency = $v else .hosts[$k.host][$k.kind] = $v end)'
 }
 
+# The OpenVEX document of a host: exceptions the owner declares on CVEs (`tabularium except`).
+vex_file() { printf '%s/vex/%s.openvex.json\n' "$(store)" "$1"; }
+
+# {<host>: <document>} of the hosts of <input> that have a file; a file that is not JSON is null
+# (unreadable). Written to <out>: documents are too large for arguments.
+vex_documents() {
+  local host
+  {
+    for host in $(jq -r '.hosts | keys[]' "$1"); do
+      [ -f "$(vex_file "$host")" ] || continue
+      jq -nc --arg h "$host" '{host: $h}'
+      jq -cs 'if length == 1 then .[0] else null end' "$(vex_file "$host")" 2>/dev/null || echo null
+    done
+  } | jq -nc '[inputs] as $s | reduce range(0; $s | length; 2) as $i ({}; .[$s[$i].host] = $s[$i + 1])' >"$2"
+}
+
 # Fleet overview, or one host in full, from the stored exports only.
 status() {
   [ "$#" -le 1 ] || usage
-  local host="${1:-}" input
+  local host="${1:-}" input now
   cd "$(git rev-parse --show-toplevel)"
   input=$(status_input)
   if jq -e '.hosts == {} and .freshness == null' <<<"$input" >/dev/null; then
@@ -978,7 +994,9 @@ status() {
     echo "tabularium: no deployment recorded for $host" >&2
     exit 1
   fi
-  jq -r -L "$TABULARIUM_JQ" --arg host "$host" -f "$TABULARIUM_JQ/status.jq" <<<"$input"
+  now="${TABULARIUM_NOW:-$(date -u +%Y%m%dT%H%M%SZ)}"
+  jq -r -L "$TABULARIUM_JQ" --arg host "$host" --arg today "${now:0:4}-${now:4:2}-${now:6:2}" \
+    -f "$TABULARIUM_JQ/status.jq" <<<"$input"
 }
 
 # The reduction of a KEV catalogue, {catalogVersion, ids}, or nothing (jq -e fails) when the file is
@@ -1037,14 +1055,17 @@ urgent() {
   fi
   ts="${TABULARIUM_NOW:-$(date -u +%Y%m%dT%H%M%SZ)}"
   file=$(store)/urgency/$ts.json
-  jq -c -L "$TABULARIUM_JQ" --slurpfile kev "$kev" --arg repo "$(basename "$PWD")" \
+  vex_documents "$work/input.json" "$work/vex.json"
+  jq -c -L "$TABULARIUM_JQ" --slurpfile kev "$kev" --slurpfile vex "$work/vex.json" --arg repo "$(basename "$PWD")" \
     --arg now "${ts:0:4}-${ts:4:2}-${ts:6:2}T${ts:9:2}:${ts:11:2}:${ts:13:2}Z" '
     include "urgency";
     {"_type": "https://in-toto.io/Statement/v1", subject: [],
      predicateType: "https://github.com/gfriloux/tabularium/predicates/urgency/v0.1",
-     predicate: urgency($kev[0]; $now; $repo)}' "$work/input.json" >"$work/export.json"
+     predicate: urgency($kev[0]; $now; $repo; $vex[0])}' "$work/input.json" >"$work/export.json"
   write_new "$file" <"$work/export.json"
   jq -c '.predicate' "$work/export.json" >"$work/predicate.json"
+  jq -r -L "$TABULARIUM_JQ" 'include "text"; .hosts | to_entries[] | select(.value.exceptions.unreadable == true)
+    | "tabularium: exceptions of \(.key | clean) unreadable"' "$work/predicate.json" >&2
   jq -r -L "$TABULARIUM_JQ" --arg host "$host" -f "$TABULARIUM_JQ/urgent-report.jq" "$work/predicate.json"
   echo "export: $file"
   exit "$(jq -r -L "$TABULARIUM_JQ" --arg host "$host" 'include "urgency"; exit_class($host)' "$work/predicate.json")"
