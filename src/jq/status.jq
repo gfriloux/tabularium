@@ -44,17 +44,19 @@ def cve_line: "  \(.severity | clean)  \(.id | clean)  \(.package | clean) \(.ve
        # A deployed state without toplevel was skipped or failed: unavailable, not stale.
        stale: ($c != null and $r != null and $c.states.deployed.toplevel != null
                and $c.states.deployed.toplevel != $s)};
-  # The urgent cell: the figure of `tabularium urgent`, `?` when the scan predates the deploy, outdated when the host was scanned again since.
+  # Has a review date of the host's exceptions passed since the export (UTC date as strings)?
+  def review_passed($u): ($u.exceptions.nextReview | type) == "string" and $u.exceptions.nextReview < $today;
+  # The urgent cell: the figure of `tabularium urgent`, `?` when the scan predates the deploy, outdated when the host was scanned again since or a review date has passed.
   def urgent_figure:
     $in.urgency.predicate.hosts[.name] as $u
     | if .record == null then "-"
       elif .stale or $u == null then "?"
-      elif $u.scan != .cve.generatedAt then "outdated (tabularium urgent)"
+      elif $u.scan != .cve.generatedAt or review_passed($u) then "outdated (tabularium urgent)"
       else $u | urgent_cell end;
   # The host's urgency entry when it is current (covered, scanned as the newest cve export), else null.
   def current_urgency:
     $in.urgency.predicate.hosts[.name] as $u
-    | if .record == null or .stale or $u == null or $u.scan != .cve.generatedAt or $u.coverage != "covered"
+    | if .record == null or .stale or $u == null or $u.scan != .cve.generatedAt or review_passed($u) or $u.coverage != "covered"
       then null else $u end;
   def row:
     . as $h
@@ -103,7 +105,8 @@ else
     "  behind main  \($behind | clean)",
     "  scanned      \($scanned | clean)",
     "  urgent       \($urgent | clean)",
-    ($x | current_urgency | select(. != null) | "  severe, not exposed: \(severe_cell)", "  severe, no image fix: \(no_fix_cell)"),
+    ($x | current_urgency | select(. != null) | "  severe, not exposed: \(severe_cell)", "  severe, no image fix: \(no_fix_cell)",
+      "  excepted: \(excepted_cell)"),
     "",
     (if $x.cve == null then "no CVE scan (tabularium cve \($host | clean))"
      elif $x.stale then "CVE scan predates the last deploy (tabularium cve \($host | clean))"

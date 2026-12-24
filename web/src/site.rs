@@ -6,7 +6,8 @@ use crate::html;
 const MARKER: &str = ".tabularium-web";
 
 pub fn generate(store: &Path, out: &Path, explicit_out: bool, now: &str) -> Result<(), String> {
-    let loaded = crate::store::load(store);
+    let mut loaded = crate::store::load(store);
+    loaded.set_today(now);
     for w in &loaded.warnings {
         eprintln!("{w}");
     }

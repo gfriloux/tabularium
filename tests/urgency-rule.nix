@@ -90,7 +90,9 @@
     inherit ids;
   };
   # Runs urgency on `hosts` (one entry per host name) and `kev` (null or kevOf …), then asserts `assertion` on the result.
-  rule = name: hosts: kev: assertion:
+  rule = name: hosts: kev: assertion: ruleVex name hosts kev null assertion;
+  # The same with the OpenVEX documents `vex` ({<host>: <document>}); null calls urgency without them.
+  ruleVex = name: hosts: kev: vex: assertion:
     pkgs.runCommand "tabularium-${name}" {
       nativeBuildInputs = [pkgs.jq];
       doc = builtins.toJSON {
@@ -99,12 +101,18 @@
         inherit hosts;
       };
       kev = builtins.toJSON kev;
+      vex = builtins.toJSON vex;
+      call =
+        if vex == null
+        then ''urgency($kev[0]; $now; "nixos")''
+        else ''urgency($kev[0]; $now; "nixos"; $vex[0])'';
       inherit assertion;
     } ''
       printf '%s\n' "$doc" >doc.json
       printf '%s\n' "$kev" >kev.json
-      jq -L ${../src/jq} --slurpfile kev kev.json --arg now 2026-12-07T09:00:00Z \
-        'include "urgency"; urgency($kev[0]; $now; "nixos")' doc.json >result
+      printf '%s\n' "$vex" >vex.json
+      jq -L ${../src/jq} --slurpfile kev kev.json --slurpfile vex vex.json --arg now 2026-12-07T09:00:00Z \
+        "include \"urgency\"; $call" doc.json >result
       jq -L ${../src/jq} -e "include \"urgency\"; $assertion" result >/dev/null || { cat result >&2; exit 1; }
       touch $out
     '';
@@ -196,6 +204,64 @@
       main = withExposure (expo ex) (state [] // {images = mi;});
       deployCmp = cmp fixed {images = ci;};
     };
+  # An OpenVEX document with `statements`.
+  vexDoc = statements: {
+    "@context" = "https://openvex.dev/ns/v0.2.0";
+    "@id" = "https://example.org/vex/h";
+    author = "tabularium";
+    timestamp = "2026-12-01T09:00:00Z";
+    version = 1;
+    inherit statements;
+  };
+  # A product of host `on`: the host itself, or its container `container`; packages `packages` (none: every package).
+  product = {
+    on ? "h",
+    container ? null,
+    packages ? [],
+  }:
+    {
+      "@id" =
+        "https://github.com/gfriloux/tabularium/products/host/${on}"
+        + (
+          if container == null
+          then ""
+          else "/container/${container}"
+        );
+    }
+    // (
+      if packages == []
+      then {}
+      else {subcomponents = map (p: {"@id" = "pkg:generic/${p}";}) packages;}
+    );
+  # A statement on CVE `id` for host `on` (or its container `container`), packages `packages` (none: every
+  # package); `gesture` gives the status and its fields.
+  stmt = {
+    id,
+    on ? "h",
+    container ? null,
+    packages ? [],
+    gesture,
+  }:
+    stmtProducts id [{inherit on container packages;}] gesture;
+  # A statement on CVE `id` naming several products (arguments of `product`).
+  stmtProducts = id: products: gesture:
+    {
+      vulnerability.name = id;
+      products = map product products;
+    }
+    // gesture;
+  notAffected = {
+    status = "not_affected";
+    justification = "vulnerable_code_not_present";
+  };
+  later = date: {
+    status = "under_investigation";
+    status_notes = "review by ${date}: upstream fix pending";
+  };
+  # A host whose update fixes CVE-2026-1 (in kev1) in openssl: urgent by KEV.
+  kevHost = host {updateCmp = cmp {solid = [(entry "CVE-2026-1" "openssl" "5.0")];} {};};
+  # A host whose deployed state carries CVE-2026-1 (in kev1), fixed by nothing: exploited, no fix.
+  kevNoFixHost = host {deployed = state [(entry "CVE-2026-1" "openssl" "5.0")];};
 in {
   urgency_severity_nine =
     rule "urgency-severity-nine"
@@ -968,6 +1034,39 @@ in {
       and (.hosts.h | no_fix_cell) == "1" and exit_class("") == 0
     '';
 
+  # A CVE the distribution will not fix in every package leaves the figure; a mixed one, or an unknown fix, stays.
+  rule_image_wont_fix =
+    rule "rule-image-wont-fix"
+    {
+      h = let
+        cs = [
+          (ientry "CVE-2026-31" "a" "9.1" "wont-fix")
+          (ientry "CVE-2026-31" "b" "9.1" "wont-fix")
+          (ientry "CVE-2026-32" "a" "9.1" "wont-fix")
+          (ientry "CVE-2026-32" "b" "9.1" "fixed")
+          (ientry "CVE-2026-33" "a" "9.1" "not-fixed")
+        ];
+      in
+        imageHost {
+          di = [(img "web" cs)];
+          ci.web = icmp "same" [] cs;
+        };
+      u = let
+        cs = [(ientry "CVE-2026-31" "a" "9.1" "wont-fix")];
+      in
+        imageHost {
+          di = [(img "web" cs)];
+          mi = [(imgNot "web" "scan failed")];
+          ci.web = icmp "partial" [] [];
+        };
+    }
+    noKev
+    ''
+      (.hosts.h | no_fix_count) == 2 and (.hosts.h | wont_fix_count) == 1
+      and (.hosts.h | no_fix_cell) == "2" and (.hosts.h.severeNoImageFix | length) == 5
+      and (.hosts.u | no_fix_count) == 1 and (.hosts.u | wont_fix_count) == 0
+    '';
+
   rule_image_remaining_severe_not_exposed =
     rule "rule-image-remaining-severe-not-exposed"
     {
@@ -1337,6 +1436,299 @@ in {
       if grep -q "$(printf '\033')" report; then exit 1; fi
       grep -Fxq 'exposure: nothing exposed' report
       touch $out
+    '';
+
+  # A KEV entry excepted as not affected leaves urgent, keeps its fields, and no longer gives 10.
+  rule_except_not_affected =
+    ruleVex "rule-except-not-affected"
+    {h = kevHost;}
+    kev1
+    {
+      h = vexDoc [
+        (stmt {
+          id = "CVE-2026-1";
+          gesture = notAffected // {status_notes = "only the client is built";};
+        })
+      ];
+    }
+    ''
+      .hosts.h.urgent == [] and .hosts.h.exploitedNoFix == []
+      and .hosts.h.excepted == [{id: "CVE-2026-1", package: "openssl", version: "1", severity: "5.0",
+                                 tier: "solid", action: "update", reasons: ["KEV"], via: [],
+                                 exception: {kind: "not_affected", justification: "vulnerable_code_not_present",
+                                             reason: "only the client is built", reviewBy: null, from: "urgent"}}]
+      and .hosts.h.exceptions == {file: "h.openvex.json", unreadable: false, statements: 1, invalid: [],
+                                  nextReview: null}
+      and (.hosts.h | excepted_cell) == "1" and (.hosts.h | urgent_cell) == "0"
+      and exit_class("") == 0
+    '';
+
+  # "later" until today excepts; until yesterday it has expired: the entry is back, marked.
+  rule_except_later_day_boundary =
+    ruleVex "rule-except-later-day-boundary"
+    {
+      h = kevHost;
+      g = kevHost;
+    }
+    kev1
+    {
+      h = vexDoc [
+        (stmt {
+          id = "CVE-2026-1";
+          gesture = later "2026-12-07";
+        })
+      ];
+      g = vexDoc [
+        (stmt {
+          id = "CVE-2026-1";
+          on = "g";
+          gesture = later "2026-12-06";
+        })
+      ];
+    }
+    ''
+      .hosts.h.urgent == [] and (.hosts.h.excepted | length) == 1
+      and .hosts.h.excepted[0].exception == {kind: "later", justification: null, reason: "upstream fix pending",
+                                             reviewBy: "2026-12-07", from: "urgent"}
+      and .hosts.h.exceptions.nextReview == "2026-12-07" and exit_class("h") == 0
+      and (.hosts.h | expired_count) == 0
+      and .hosts.g.excepted == [] and (.hosts.g.urgent | length) == 1
+      and .hosts.g.urgent[0].exceptionExpired == "2026-12-06"
+      and .hosts.g.exceptions.nextReview == null
+      and (.hosts.g | expired_count) == 1 and (.hosts.g | excepted_cell) == "0 [1 expired]"
+      and exit_class("g") == 10 and exit_class("") == 10
+    '';
+
+  # A statement on one package of a container excepts that package only; the CVE stays counted once.
+  rule_except_image_package =
+    ruleVex "rule-except-image-package"
+    {
+      h = let
+        cs = [
+          (ientry "CVE-2026-22" "curl" "9.1" "not-fixed")
+          (ientry "CVE-2026-22" "libcurl" "9.1" "not-fixed")
+        ];
+      in
+        imageHost {
+          di = [(img "web" cs)];
+          ci.web = icmp "same" [] cs;
+        };
+    }
+    noKev
+    {
+      h = vexDoc [
+        (stmt {
+          id = "CVE-2026-22";
+          container = "web";
+          packages = ["curl"];
+          gesture = notAffected;
+        })
+      ];
+    }
+    ''
+      .hosts.h.severeNoImageFix == [{id: "CVE-2026-22", package: "libcurl", version: "1", severity: "9.1",
+                                     image: "web", fix: "not-fixed", fixUnknown: false}]
+      and (.hosts.h | no_fix_count) == 1 and (.hosts.h | no_fix_cell) == "1"
+      and (.hosts.h | excepted_count) == 1
+      and .hosts.h.excepted == [{id: "CVE-2026-22", package: "curl", version: "1", severity: "9.1",
+                                 image: "web", fix: "not-fixed", fixUnknown: false,
+                                 exception: {kind: "not_affected", justification: "vulnerable_code_not_present",
+                                             reason: null, reviewBy: null, from: "severeNoImageFix"}}]
+    '';
+
+  # Several products: each keeps its own packages. web+curl and db+openssl leave the openssl of web in its list;
+  # web+curl and a bare db (g) leave every package of web but curl, and except every package of db.
+  rule_except_per_product =
+    ruleVex "rule-except-per-product"
+    (let
+      web = [
+        (ientry "CVE-2026-22" "curl" "9.1" "not-fixed")
+        (ientry "CVE-2026-22" "openssl" "9.1" "not-fixed")
+      ];
+      db = [
+        (ientry "CVE-2026-22" "openssl" "9.1" "not-fixed")
+        (ientry "CVE-2026-22" "zlib" "9.1" "not-fixed")
+      ];
+      two = imageHost {
+        di = [(img "web" web) (img "db" db)];
+        ci = {
+          web = icmp "same" [] web;
+          db = icmp "same" [] db;
+        };
+        ex = [(cont "web" true) (cont "db" true)];
+      };
+    in {
+      h = two;
+      g = two;
+    })
+    noKev
+    {
+      h = vexDoc [
+        (stmtProducts "CVE-2026-22" [
+            {
+              container = "web";
+              packages = ["curl"];
+            }
+            {
+              container = "db";
+              packages = ["openssl"];
+            }
+          ]
+          notAffected)
+      ];
+      g = vexDoc [
+        (stmtProducts "CVE-2026-22" [
+            {
+              on = "g";
+              container = "web";
+              packages = ["curl"];
+            }
+            {
+              on = "g";
+              container = "db";
+            }
+          ]
+          notAffected)
+      ];
+    }
+    ''
+      (.hosts.h.severeNoImageFix | map([.image, .package]) | sort) == [["db", "zlib"], ["web", "openssl"]]
+      and (.hosts.h.excepted | map([.image, .package]) | sort) == [["db", "openssl"], ["web", "curl"]]
+      and (.hosts.g.severeNoImageFix | map([.image, .package]) | sort) == [["web", "openssl"]]
+      and (.hosts.g.excepted | map([.image, .package]) | sort) == [["db", "openssl"], ["db", "zlib"], ["web", "curl"]]
+    '';
+
+  # A statement on the host excepts the host's entry, never the same CVE in a container; and the reverse.
+  rule_except_host_not_container =
+    ruleVex "rule-except-host-not-container"
+    {
+      h = imageHost {
+        di = [(img "web" [(ientry "CVE-2026-1" "openssl" "5.0" "not-fixed")])];
+        ci.web = icmp "same" [] [(ientry "CVE-2026-1" "openssl" "5.0" "not-fixed")];
+        cves = [(entry "CVE-2026-1" "openssl" "5.0")];
+      };
+      g = imageHost {
+        di = [(img "web" [(ientry "CVE-2026-1" "openssl" "5.0" "not-fixed")])];
+        ci.web = icmp "same" [] [(ientry "CVE-2026-1" "openssl" "5.0" "not-fixed")];
+        cves = [(entry "CVE-2026-1" "openssl" "5.0")];
+      };
+    }
+    kev1
+    {
+      h = vexDoc [
+        (stmt {
+          id = "CVE-2026-1";
+          gesture = notAffected;
+        })
+      ];
+      g = vexDoc [
+        (stmt {
+          id = "CVE-2026-1";
+          on = "g";
+          container = "web";
+          gesture = notAffected;
+        })
+      ];
+    }
+    ''
+      .hosts.h.exploitedNoFix == [{id: "CVE-2026-1", package: "openssl", version: "1", severity: "5.0",
+                                   image: "web", fixUnknown: false}]
+      and (.hosts.h.excepted | map([.image, .exception.from])) == [[null, "exploitedNoFix"]]
+      and .hosts.g.exploitedNoFix == [{id: "CVE-2026-1", package: "openssl", version: "1", severity: "5.0"}]
+      and (.hosts.g.excepted | map([.image, .exception.from])) == [["web", "exploitedNoFix"]]
+      and all(.hosts[].exploitedNoFix[]; has("exceptionExpired") | not)
+    '';
+
+  # not_affected wins over an active later, whatever the timestamps; between two later, the newest timestamp wins.
+  rule_except_precedence =
+    ruleVex "rule-except-precedence"
+    {
+      h = kevHost;
+      g = kevHost;
+    }
+    kev1
+    {
+      h = vexDoc [
+        (stmt {
+          id = "CVE-2026-1";
+          gesture = notAffected // {timestamp = "2026-12-02T09:00:00Z";};
+        })
+        (stmt {
+          id = "CVE-2026-1";
+          gesture = later "2026-12-31" // {timestamp = "2026-12-05T09:00:00Z";};
+        })
+      ];
+      g = vexDoc [
+        (stmt {
+          id = "CVE-2026-1";
+          on = "g";
+          gesture = later "2026-12-20" // {timestamp = "2026-12-05T09:00:00Z";};
+        })
+        (stmt {
+          id = "CVE-2026-1";
+          on = "g";
+          gesture = later "2026-12-31" // {timestamp = "2026-12-02T09:00:00Z";};
+        })
+      ];
+    }
+    ''
+      .hosts.h.excepted[0].exception.kind == "not_affected" and .hosts.h.exceptions.nextReview == null
+      and .hosts.g.excepted[0].exception.reviewBy == "2026-12-20" and .hosts.g.exceptions.nextReview == "2026-12-20"
+      and .hosts.h.urgent == [] and .hosts.g.urgent == []
+    '';
+
+  # An invalid statement excepts nothing and is listed; the valid one next to it applies.
+  rule_except_invalid =
+    ruleVex "rule-except-invalid"
+    {h = kevHost;}
+    kev1
+    {
+      h = vexDoc [
+        (stmt {
+          id = "CVE-2026-1";
+          gesture = notAffected // {justification = "trust me";};
+        })
+        (stmt {
+          id = "CVE-2026-1";
+          gesture = notAffected;
+        })
+      ];
+    }
+    ''
+      .hosts.h.urgent == [] and (.hosts.h.excepted | length) == 1
+      and .hosts.h.exceptions.invalid == [{index: 0, vulnerability: "CVE-2026-1", why: "unknown justification"}]
+      and .hosts.h.exceptions.statements == 2 and exit_class("") == 0
+    '';
+
+  # An unreadable document excepts nothing: same lists as without document, `?` cell, exit 11; unknown untouched.
+  rule_except_unreadable =
+    ruleVex "rule-except-unreadable"
+    {
+      h = kevNoFixHost;
+      g = kevNoFixHost;
+    }
+    kev1
+    {h = [];}
+    ''
+      .hosts.h.exploitedNoFix == .hosts.g.exploitedNoFix and (.hosts.h.exploitedNoFix | length) == 1
+      and .hosts.h.urgent == [] and .hosts.h.unknown == [] and .hosts.h.excepted == []
+      and .hosts.h.exceptions == {file: "h.openvex.json", unreadable: true, statements: null, invalid: [],
+                                  nextReview: null}
+      and (.hosts.h | excepted_cell) == "?" and (.hosts.h | urgent_cell) == (.hosts.g | urgent_cell)
+      and (.hosts.h | urgent_cell) == "0"
+      and exit_class("") == 11 and exit_class("h") == 11 and exit_class("g") == 0
+    '';
+
+  # Without document: nothing excepted, nothing said; an export made before exceptions reads as none.
+  rule_except_no_document =
+    rule "rule-except-no-document"
+    {h = kevHost;}
+    kev1
+    ''
+      .hosts.h.excepted == [] and (.hosts.h | excepted_cell) == "0" and .hosts.h.exceptions.file == null
+      and .hosts.h.exceptions.unreadable == false and (.hosts.h.urgent | length) == 1
+      and ({coverage: "covered", urgent: []} | excepted_cell) == "0"
+      and ({coverage: "never"} | excepted_cell) == "?"
     '';
 
   rule_rule_exposure =

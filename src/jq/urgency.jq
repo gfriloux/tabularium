@@ -1,6 +1,7 @@
 # Urgency rule. Input: status_input's document {main, freshness, hosts: {<h>: {record, cve}}}.
-# Use as: include "urgency"; urgency($kev; $now; $repo)   (jq -L <src/jq>)
-# $kev is null or {catalogVersion, ids}; $now an ISO 8601 UTC timestamp.
+# Use as: include "urgency"; urgency($kev; $now; $repo; $vex)   (jq -L <src/jq>)
+# $kev is null or {catalogVersion, ids}; $now an ISO 8601 UTC timestamp; $vex {<host>: <OpenVEX document>}.
+include "vex";
 
 # Severity from which a fixed CVE is urgent.
 def threshold: 9.0;
@@ -143,8 +144,49 @@ def coverage($x):
   elif $x.cve.predicate.states.deployed.status != "scanned" then "not scanned"
   else "covered" end;
 
+# The lists an exception can take an entry from.
+def exception_lists: ["urgent", "severeNotExposed", "severeNoImageFix", "exploitedNoFix"];
+# Input: an entry of the list $from. {out: <entry with its exception>} when an active statement of $ss
+# matches it (not_affected first, then the newest timestamp, then the last in the file), else {keep: <entry>},
+# with exceptionExpired (the latest review date) when only expired statements match it.
+def exception_judge($ss; $from):
+  . as $e
+  | [$ss[] | select(. as $s | $e | vex_match($s))] as $m
+  | [$m[] | select(.expired | not)] as $a
+  | if $a != [] then
+      ($a | max_by([.kind == "not_affected", .timestamp, .index])) as $s
+      | {out: ($e + {exception: {kind: $s.kind, justification: $s.justification, reason: $s.reason,
+                                 reviewBy: $s.reviewBy, from: $from}})}
+    elif $m != [] then {keep: ($e + {exceptionExpired: ($m | map(.reviewBy) | max)})}
+    else {keep: $e} end;
+# Input: a covered host's entry. Its entries excepted by the statements $ss leave their lists for `excepted`.
+def apply_exceptions($ss):
+  reduce exception_lists[] as $l (. + {excepted: []};
+    if (.[$l] | type) != "array" then .
+    else [.[$l][] | exception_judge($ss; $l)] as $j
+         | .[$l] = [$j[] | .keep // empty]
+         | .excepted += [$j[] | .out // empty] end)
+  | .excepted |= by_severity;
+# Input: a covered host's entry. Its exceptions applied: `excepted` and `exceptions`. A host absent from $vex
+# has no document; a document that does not read excepts nothing and says so.
+def host_exceptions($host; $vex; $today):
+  (if ($vex | type) == "object" and ($vex | has($host)) then {present: true, doc: $vex[$host]}
+   else {present: false} end) as $d
+  | if ($d.present | not) then
+      . + {excepted: [], exceptions: {file: null, unreadable: false, statements: 0, invalid: [], nextReview: null}}
+    elif ($d.doc | vex_readable | not) then
+      . + {excepted: [], exceptions: {file: "\($host).openvex.json", unreadable: true, statements: null,
+                                       invalid: [], nextReview: null}}
+    else
+      ($d.doc | vex_statements($host; $today)) as $v
+      | apply_exceptions($v.statements)
+      | .exceptions = {file: "\($host).openvex.json", unreadable: false, statements: ($d.doc.statements | length),
+                       invalid: $v.invalid,
+                       nextReview: ([.excepted[].exception | select(.kind == "later") | .reviewBy] | min)}
+    end;
+
 # One host's entry of the predicate.
-def host_urgency($x; $set; $now):
+def host_urgency($x; $set; $now; $host; $vex):
   (if $x.record == null then null else $x.cve.predicate end) as $c
   | coverage($x) as $cov
   | {scan: $c.generatedAt,
@@ -187,24 +229,29 @@ def host_urgency($x; $set; $now):
                            | {id, package, version, severity}]
                           + [image_list("exploitedNoFix")[] | select($seen[key] | not)]
                          | unique_by(key) | by_severity}
+      # The lists are final here: exceptions move entries out of them, after $seen served.
+      | host_exceptions($host; $vex; $now[0:10])
     end;
 
-def urgency($kev; $now; $repo):
+def urgency($kev; $now; $repo; $vex):
   (($kev.ids // []) | lookup) as $set
   | {repository: $repo, generatedAt: $now,
      rule: {severity: threshold, exposure: true,
             kev: (if $kev == null then null
                   else {catalogVersion: $kev.catalogVersion, count: ($kev.ids | length)} end)},
      # A host without record is kept when it has a record file that does not read.
-     hosts: (.hosts | with_entries(select(.value.record != null or .value.recorded == true))
-             | map_values(host_urgency(.; $set; $now)))};
+     hosts: (.hosts | with_entries(select(.value.record != null or .value.recorded == true)
+                                   | .key as $h | .value |= host_urgency(.; $set; $now; $h; $vex)))};
+def urgency($kev; $now; $repo): urgency($kev; $now; $repo; {});
 
-# Exit class of the predicate: 10 urgent, 11 something unknown, else 0. $host "" looks at the fleet.
+# Exit class of the predicate: 10 urgent, 11 something unknown (exceptions unreadable included), else 0.
+# $host "" looks at the fleet.
 def exit_class($host):
   [.hosts | to_entries[] | select($host == "" or .key == $host) | .value] as $hs
   | if any($hs[]; (.urgent // []) | length > 0) then 10
     elif .rule.kev == null
-         or any($hs[]; .coverage != "covered" or (.unknown | length) > 0) then 11
+         or any($hs[]; .coverage != "covered" or (.unknown | length) > 0
+                       or ((.exceptions | type) == "object" and .exceptions.unreadable == true)) then 11
     else 0 end;
 
 # Cells of the fleet table, shared by the report, status and the site.
@@ -227,11 +274,30 @@ def no_image_scanned:
   (.images | type) == "object" and (.images.declared | type) == "number" and .images.declared > 0
   and .images.scanned == 0;
 # One per CVE and container: an image carries a CVE once, however many of its packages name it.
-def no_fix_count: [.severeNoImageFix[] | [.image, .id]] | unique | length;
+def no_fix_pairs: [.severeNoImageFix[] | [.image, .id]] | unique;
+# The [image, id] pairs whose every entry the distribution will not fix (grype `wont-fix`, fix known): they leave the figure.
+def wont_fix_groups:
+  [.severeNoImageFix | group_by([.image, .id])[]
+   | select(all(.[]; .fix == "wont-fix" and .fixUnknown != true)) | [.[0].image, .[0].id]];
+def wont_fix_count: wont_fix_groups | length;
+def no_fix_count: (no_fix_pairs | length) - wont_fix_count;
 def no_fix_cell:
   if urgent_cell == "?" or .severeNoImageFix == null or (.exposure // "unknown") == "unknown"
      or no_image_scanned then "?"
   else "\(no_fix_count)" end;
+# Entries in the unit of the lists: a host entry counts once, an image entry once per container and CVE.
+def entry_count:
+  ([.[] | select(.image == null)] | length) + ([.[] | select(.image != null) | [.image, .id]] | unique | length);
+# Entries excepted; 0 for an export made before exceptions.
+def excepted_count: .excepted | if type == "array" then . else [] end | entry_count;
+# Entries of the four lists whose only matching statements have expired.
+def expired_count:
+  [(.urgent, .severeNotExposed, .severeNoImageFix, .exploitedNoFix) | if type == "array" then .[] else empty end
+   | select(type == "object" and .exceptionExpired != null)]
+  | entry_count;
+def excepted_cell:
+  if .coverage != "covered" or ((.exceptions | type) == "object" and .exceptions.unreadable == true) then "?"
+  else "\(excepted_count)" + (expired_count | if . > 0 then " [\(.) expired]" else "" end) end;
 # Images of the deployed state not scanned; `images` is an object, or the count of an older export.
 def images_marker:
   (if (.images | type) == "number" then .images

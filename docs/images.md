@@ -98,8 +98,8 @@ Nothing is printed while the images of a state are read.
 | Command | Images |
 |---|---|
 | `tabularium cve <host>` | for `deployed → main` only, when the comparison has images, `images: fixed N, new N, remaining N` plus `, added: …`, `, removed: …`, `, not compared: …`; `[degraded: image <name>]` (partial), `[degraded: image <name> not pinned]`; `<state>: image <name> not scanned (<reason>)` |
-| `tabularium urgent` | column `severe, no image fix` (one per CVE and container, however many packages name it); `[N images not scanned]` after the scan date (`[1 image not scanned]` for one) |
-| `tabularium urgent <host>` | `<container>: <package>` on image entries, list `severe, no image fix` (per container a line `<container>: N (fix upstream N, no fix known N, fix unknown N)`, then one line per CVE with its packages; the fix once when they agree, per package otherwise), `containers: N images, M scanned, K not scanned (<name>: <reason>)`, `main: <name>: <reason>` lines (indented) |
+| `tabularium urgent` | column `severe, no image fix` (one per CVE and container, however many packages name it, minus those the distribution will not fix); `[N images not scanned]` after the scan date (`[1 image not scanned]` for one) |
+| `tabularium urgent <host>` | `<container>: <package>` on image entries, list `severe, no image fix` (per container a line `<container>: N (fix upstream N, no fix known N, fix unknown N)`, then one line per CVE with its packages; the fix once when they agree, per package otherwise; a CVE whose every package is `wont-fix` in grype is counted apart: header `(N; M the distribution will not fix)`, `<container>: N (…; M will not fix)`, not listed), `containers: N images, M scanned, K not scanned (<name>: <reason>)`, `main: <name>: <reason>` lines (indented) |
 | `tabularium status <host>` | line `severe, no image fix` (`?` when no image is scanned) |
 | `tabularium web` | fleet column and marker; host page: table of images (name, image, pinned, status, CVE count) and the list |
 
@@ -130,7 +130,9 @@ unknown is judged exposed.
 | Fixed by deploy, severity ≥ 9, container not exposed | `severe, not exposed` |
 | Not fixed by deploy, in KEV | `exploited, no fix` |
 | Not fixed by deploy, severity ≥ 9, container exposed, not in KEV | `severe, no image fix` |
+| Not fixed by deploy, severity ≥ 9, container exposed, not in KEV, grype `wont-fix` on every package of the CVE | counted apart (`will not fix`), out of the figure; the export and the site list keep it |
 | Not fixed by deploy, severity ≥ 9, container not exposed | not listed |
+| Excepted by the owner (`tabularium except <host> <CVE> --container <name> …`) | leaves its list for `excepted`, see [exceptions.md](exceptions.md) |
 | Container removed by `main` | not listed |
 | Deployed image not scanned | nothing claimed; `[N images not scanned]` |
 | Images declared, none scanned (`--no-images`, every image failed) | `severe, no image fix` is `?`, `urgent <host>` says `severe, no image fix: ? (no image scanned)`; one scanned image keeps the figure |

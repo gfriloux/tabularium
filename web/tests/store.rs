@@ -246,3 +246,27 @@ fn store_reads_numeric_images() {
     assert_eq!((new.declared, new.scanned), (3, 2));
     assert_eq!(new.not_scanned, [("db".to_string(), "x".to_string())]);
 }
+
+#[test]
+fn urgency_reads_the_exception_fields_and_defaults_without_them() {
+    let f = Fixture::new();
+    f.record("nixos", "skitarii", "20261107T213427Z", C, S);
+    f.record("nixos", "clochette", "20261107T213427Z", C, S);
+    f.urgency(
+        "nixos",
+        "20261201T100000Z",
+        r#"{"generatedAt":"2026-12-01T10:00:00Z","rule":{"kev":null},"hosts":{"skitarii":{"coverage":"covered","urgent":[{"id":"CVE-2026-1","package":"bind","version":"1","exceptionExpired":"2026-11-30"}],"excepted":[{"id":"CVE-2026-2","package":"zlib","version":"1","exception":{"kind":"later","justification":null,"reason":"why","reviewBy":"2026-12-24","from":"x"}},{"id":"CVE-2026-3","package":"zlib","version":"1","exception":7}],"exceptions":{"unreadable":false,"invalid":[{"index":1,"vulnerability":null,"why":"bad"},{"index":"x"}],"nextReview":"2026-12-24"}},"clochette":{"coverage":"covered"}}}"#,
+    );
+    let s = load(f.store());
+    let u = s.repos[0].urgency.as_ref().unwrap();
+    let h = &u.hosts["skitarii"];
+    assert_eq!(h.urgent[0].exception_expired.as_deref(), Some("2026-11-30"));
+    assert_eq!(h.excepted.len(), 2);
+    let x = h.excepted[0].exception.as_ref().unwrap();
+    assert_eq!((x.kind.as_str(), x.reason.as_deref(), x.review_by.as_deref()), ("later", Some("why"), Some("2026-12-24")));
+    assert!(h.excepted[1].exception.is_none());
+    assert_eq!(h.exceptions.invalid, vec![(1, None, "bad".to_string())]);
+    assert_eq!(h.exceptions.next_review.as_deref(), Some("2026-12-24"));
+    let old = &u.hosts["clochette"];
+    assert!(old.excepted.is_empty() && !old.exceptions.unreadable && old.exceptions.next_review.is_none());
+}

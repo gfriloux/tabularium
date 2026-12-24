@@ -6,7 +6,7 @@ use crate::html::{esc, page, table, when, Nav};
 use crate::model::*;
 use crate::view::*;
 
-const HEAD: [(&str, bool); 12] = [
+const HEAD: [(&str, bool); 13] = [
     ("host", false),
     ("deployed", false),
     ("behind main", false),
@@ -14,6 +14,7 @@ const HEAD: [(&str, bool); 12] = [
     ("severe, not exposed", true),
     ("severe, no image fix", true),
     ("exploited, no fix", true),
+    ("excepted", true),
     ("CVE", true),
     ("fixed by deploy", true),
     ("fixed by update", true),
@@ -118,6 +119,20 @@ fn urgency_figure(text: &str, href: &str, anchor: &str) -> String {
     }
 }
 
+/// The `excepted` cell: its count links to the table, only an expired exception is a warning.
+fn excepted_figure(text: &str, href: &str) -> String {
+    let (num, rest) = text.split_once(' ').unwrap_or((text, ""));
+    if num.is_empty() || !num.bytes().all(|b| b.is_ascii_digit()) {
+        return esc(text);
+    }
+    let figure = link(&format!("{href}#excepted"), num);
+    if rest.is_empty() {
+        figure
+    } else {
+        format!("<span class=\"warn\">{figure} {}</span>", esc(rest))
+    }
+}
+
 fn row(repo: &Repo, host: &Host) -> Vec<String> {
     let href = host_href(&repo.name, &host.name);
     let status = scan_status(host);
@@ -142,6 +157,7 @@ fn row(repo: &Repo, host: &Host) -> Vec<String> {
     let severe = urgency_figure(&severe_cell(repo, host), &href, "severe");
     let no_fix = urgency_figure(&no_fix_cell(repo, host), &href, "no-image-fix");
     let exploited = urgency_figure(&exploited_cell(repo, host), &href, "exploited");
+    let excepted = excepted_figure(&excepted_cell(repo, host), &href);
     let current = figure(fig.current, false, "current");
     let (by_deploy, by_update) = if status == ScanStatus::Stale {
         (warn("stale scan"), "-".to_string())
@@ -177,6 +193,7 @@ fn row(repo: &Repo, host: &Host) -> Vec<String> {
         severe,
         no_fix,
         exploited,
+        excepted,
         current,
         by_deploy,
         by_update,
