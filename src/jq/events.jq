@@ -98,3 +98,40 @@ def seen($state; $new; $export):
   | ($new.rule.kev != null) as $kev
   | {export: $export, generatedAt: $new.generatedAt, kev: $kev,
      hosts: ([$new.hosts | keys[] as $n | {key: $n, value: ($new.hosts[$n] | ev_seen_host(ev_host_state($st; $n); $kev))}] | from_entries)};
+
+# Where an event happens: the container and its packages, or the packages alone.
+def ev_where: (.packages | join(", ")) as $p
+  | if .image != null then (if $p == "" then .image else "\(.image): \($p)" end) else $p end;
+
+# The kind of an event as the terminal names it (a resolved event names its list).
+def ev_label: if .kind == "resolved" then (if .list == "exploitedNoFix" then "exploited" else .list end) else .kind end;
+
+# The report's name of a list of the predicate.
+def ev_list_name: {severeNotExposed: "severe, not exposed", severeNoImageFix: "severe, no image fix"}[.] // .;
+
+# One event as a terminal line, without indentation nor host.
+def event_line:
+  (({resolved: "-", unknown: "?"}[.kind] // "+")) as $mark
+  | ((ev_label | clean) | . + " " * (9 - length)) as $label
+  | (if .kind == "unknown" then "\(.why | clean)"
+     elif .kind == "resolved" then "\(.id)  \(ev_where)"
+     elif .kind == "expired" then "\(.id)  \(ev_where)  (\(.date | clean), \(.list | ev_list_name))"
+     else ((if .severity != null then "\(.severity)  " else "" end) + "\(.id)  \(ev_where)"
+           + (if .kind == "urgent" and .action != null then "  \(.action | clean)" else "" end)
+           + (if .expired != null then "  exception expired \(.expired | clean)" else "" end)) end) as $rest
+  | "\($mark) \($label)  \($rest)";
+
+# The lines `urgent` prints about changes: a header with the seen state's date, one line per event (of $host, or all
+# when it is empty; the event without host always), or nothing without a usable state.
+def since_lines($state; $events; $host):
+  if ($state | state_ok) | not then empty
+  else
+    [$events[] | select($host == "" or .host == null or .host == $host)] as $es
+    | "since \($state.generatedAt[0:10]) \($state.generatedAt[11:16])" as $head
+    | if ($es | length) == 0 then "\($head): no change"
+      else
+        ([$es[] | .host | select(. != null) | clean | length] | max // 0) as $w
+        | "\($head):",
+          ($es[] | "  \(if .host == null then "" else (.host | clean) + " " * ($w - (.host | clean | length)) + "  " end)\(event_line)")
+      end
+  end;

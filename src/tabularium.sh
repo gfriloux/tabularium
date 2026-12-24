@@ -1033,6 +1033,30 @@ kev_catalogue() {
   fi
 }
 
+# Where the seen states of the readers live (the terminal's is .terminal.json).
+notify_dir() {
+  printf '%s/notify' "$(store)"
+}
+
+# Prints what changed since the terminal's last run (events of $work/predicate.json against its seen state), then
+# replaces the seen state. A state that is not JSON is as none. Never fails `urgent`.
+since_terminal() {
+  local work=$1 host=$2 export_name=$3 dir state
+  state=$work/state.json
+  dir=$(notify_dir)
+  if [ -f "$dir/.terminal.json" ] && jq -c . "$dir/.terminal.json" >"$state" 2>/dev/null; then :; else echo null >"$state"; fi
+  jq -r -L "$TABULARIUM_JQ" --arg host "$host" --slurpfile state "$state" '
+    include "urgency"; include "events";
+    since_lines($state[0]; events($state[0]; .); $host)' "$work/predicate.json" || true
+  if mkdir -p "$dir" &&
+    jq -c -L "$TABULARIUM_JQ" --arg export "$export_name" --slurpfile state "$state" '
+      include "urgency"; include "events";
+      seen($state[0]; .; $export)' "$work/predicate.json" >"$work/state.new" &&
+    mv "$work/state.new" "$dir/.terminal.json.new.$$" && mv "$dir/.terminal.json.new.$$" "$dir/.terminal.json"; then :; else
+    echo "tabularium: seen state not written" >&2
+  fi
+}
+
 # Is an update urgent? The rule is src/jq/urgency.jq; the whole fleet is computed and exported.
 urgent() {
   [ "$#" -le 1 ] || usage
@@ -1068,6 +1092,7 @@ urgent() {
   jq -r -L "$TABULARIUM_JQ" 'include "text"; .hosts | to_entries[] | select(.value.exceptions.unreadable == true)
     | "tabularium: exceptions of \(.key | clean) unreadable"' "$work/predicate.json" >&2
   jq -r -L "$TABULARIUM_JQ" --arg host "$host" -f "$TABULARIUM_JQ/urgent-report.jq" "$work/predicate.json"
+  since_terminal "$work" "$host" "$(basename "$file")"
   echo "export: $file"
   exit "$(jq -r -L "$TABULARIUM_JQ" --arg host "$host" 'include "urgency"; exit_class($host)' "$work/predicate.json")"
 }

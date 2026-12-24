@@ -920,4 +920,82 @@ in {
     grep -Eq '^  5.0  CVE-2026-24  web: libk 1  KEV  \[exception expired 2026-11-02\]$' stdout
     grep -Eq '^    9.2  CVE-2026-21  zlib 1  fix upstream  \[exception expired 2026-11-03\]$' stdout
   '';
+
+  # since: what changed since the run before. Runs are a second apart (TABULARIUM_NOW), scans are replaced by newer ones.
+  urgent_since_first = mkUrgent "urgent-since-first" ''
+    skitarii
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    [ $rc = 0 ]
+    absent '^since' stdout
+    jq -e '.export == "20261109T120000Z.json"' $st/notify/.terminal.json
+  '';
+
+  urgent_since_no_change = mkUrgent "urgent-since-no-change" ''
+    skitarii
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    TABULARIUM_NOW=20261109T120100Z run urgent
+    [ $rc = 0 ]
+    grep -Fxq 'since 2026-11-09 12:00: no change' stdout
+    [ "$(grep -n '^since' stdout | cut -d: -f1)" -lt "$(grep -n '^export:' stdout | cut -d: -f1)" ]
+    jq -e '.export == "20261109T120100Z.json"' $st/notify/.terminal.json
+  '';
+
+  urgent_since_new = mkUrgent "urgent-since-new" ''
+    skitarii
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    cvex skitarii 20261108T102800Z "$main" ${S} "$update0" "$(withfixed '[${fixed "CVE-2026-1" "openssl" "9.8"}]')"
+    TABULARIUM_NOW=20261109T120100Z run urgent
+    [ $rc = 10 ]
+    grep -Fxq 'since 2026-11-09 12:00:' stdout
+    grep -Eq '^  skitarii  \+ urgent     9\.8  CVE-2026-1  openssl  update$' stdout
+  '';
+
+  urgent_since_resolved = mkUrgent "urgent-since-resolved" ''
+    skitarii "$update0" "$(withfixed '[${fixed "CVE-2026-1" "openssl" "9.8"}]')"
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    [ $rc = 10 ]
+    cvex skitarii 20261108T102800Z "$main" ${S} "$update0" "$update0"
+    TABULARIUM_NOW=20261109T120100Z run urgent
+    [ $rc = 0 ]
+    grep -Eq '^  skitarii  - urgent     CVE-2026-1  openssl$' stdout
+  '';
+
+  urgent_since_host = mkUrgent "urgent-since-host" ''
+    skitarii
+    rec clochette 20261107T213427Z ${C} ${other}
+    cvex clochette 20261108T102706Z "$main" ${other} "$update0" "$update0"
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    cvex skitarii 20261108T102800Z "$main" ${S} "$update0" "$(withfixed '[${fixed "CVE-2026-1" "openssl" "9.8"}]')"
+    cvex clochette 20261108T102800Z "$main" ${other} "$update0" "$(withfixed '[${fixed "CVE-2026-2" "zlib" "9.1"}]')"
+    TABULARIUM_NOW=20261109T120100Z run urgent skitarii
+    grep -Eq '^  skitarii  \+ urgent     9\.8  CVE-2026-1  openssl  update$' stdout
+    absent 'clochette  [+]' stdout
+    jq -e '.hosts | has("skitarii") and has("clochette")' $st/notify/.terminal.json
+    jq -e '.hosts.clochette.urgent | length == 1' $st/notify/.terminal.json
+  '';
+
+  urgent_since_bad_state = mkUrgent "urgent-since-bad-state" ''
+    skitarii
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    mkdir -p $st/notify
+    for bad in 'not json' '[]'; do
+      echo "$bad" >$st/notify/.terminal.json
+      TABULARIUM_NOW=20261109T12000''${#bad}Z run urgent
+      [ $rc = 0 ]
+      absent '^since' stdout
+      absent 'jq:' stderr
+      jq -e '.hosts.skitarii' $st/notify/.terminal.json
+    done
+  '';
 }
