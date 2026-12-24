@@ -73,11 +73,11 @@ in {
 
   valid_not_affected = check "vex-valid-not-affected" (doc ''      [{"vulnerability": {"name": "CVE-2026-10"}, "status": "not_affected", "justification": "vulnerable_code_not_present", "status_notes": "built without it", "timestamp": "2026-12-10T00:00:00Z",
             "products": [{"@id": "${prod}/container/a", "subcomponents": [{"@id": "pkg:generic/tar"}]}, {"@id": "${prod}/container/b", "subcomponents": [{"@id": "pkg:generic/tar"}]}]}]'')
-  ''vex_statements("skitarii"; "2027-01-01") | .invalid == [] and .statements == [{index: 0, id: "CVE-2026-10", kind: "not_affected", justification: "vulnerable_code_not_present", reason: "built without it", reviewBy: null, expired: false, timestamp: "2026-12-10T00:00:00Z", places: ["a", "b"], packages: ["tar"]}]'';
+  ''vex_statements("skitarii"; "2027-01-01") | .invalid == [] and .statements == [{index: 0, id: "CVE-2026-10", kind: "not_affected", justification: "vulnerable_code_not_present", reason: "built without it", reviewBy: null, expired: false, timestamp: "2026-12-10T00:00:00Z", places: ["a", "b"], targets: [{place: "a", packages: ["tar"]}, {place: "b", packages: ["tar"]}]}]'';
 
   all_labels =
     check "vex-all-labels" (doc ''[${builtins.concatStringsSep ", " (map (l: stmt ''"status": "not_affected", "justification": "${l}"'') ["component_not_present" "vulnerable_code_not_present" "vulnerable_code_not_in_execute_path" "vulnerable_code_cannot_be_controlled_by_adversary" "inline_mitigations_already_exist"])}]'')
-    ''vex_statements("skitarii"; "2027-01-01") | .invalid == [] and (.statements | length == 5) and all(.statements[]; .places == [null] and .packages == [] and .reason == null)'';
+    ''vex_statements("skitarii"; "2027-01-01") | .invalid == [] and (.statements | length == 5) and all(.statements[]; .places == [null] and .targets == [{place: null, packages: []}] and .reason == null)'';
 
   # No timestamp on the statement: the document's.
   timestamp_document =
@@ -89,23 +89,24 @@ in {
 
   later_valid =
     check "vex-later-valid" (one ''"status": "under_investigation", "status_notes": "review by 2027-03-01:  waiting for the image \nmore"'')
-    ''vex_statements("skitarii"; "2027-03-01") | .invalid == [] and .statements == [{index: 0, id: "CVE-2026-10", kind: "later", justification: null, reason: "waiting for the image", reviewBy: "2027-03-01", expired: false, timestamp: "2026-12-01T00:00:00Z", places: [null], packages: []}]'';
+    ''vex_statements("skitarii"; "2027-03-01") | .invalid == [] and .statements == [{index: 0, id: "CVE-2026-10", kind: "later", justification: null, reason: "waiting for the image", reviewBy: "2027-03-01", expired: false, timestamp: "2026-12-01T00:00:00Z", places: [null], targets: [{place: null, packages: []}]}]'';
   later_expired =
     check "vex-later-expired" (one ''"status": "under_investigation", "status_notes": "review by 2027-03-01: waiting for the image"'')
     ''vex_statements("skitarii"; "2027-03-02").statements[0].expired == true'';
 
-  # Products without subcomponents next to products with some: every package.
+  # Each product keeps its own subcomponents: one target per product, packages de-duplicated.
   packages_merged =
-    check "vex-packages-merged" (doc ''[{"vulnerability": {"name": "CVE-2026-10"}, "status": "not_affected", "justification": "component_not_present", "products": [{"@id": "${prod}/container/a", "subcomponents": [{"@id": "pkg:generic/tar"}]}, {"@id": "${prod}/container/b", "subcomponents": [{"@id": "pkg:generic/zlib"}, {"@id": "pkg:generic/tar"}]}]}]'')
-    ''vex_statements("skitarii"; "2027-01-01").statements[0].packages | sort == ["tar", "zlib"]'';
+    check "vex-packages-merged" (doc ''[{"vulnerability": {"name": "CVE-2026-10"}, "status": "not_affected", "justification": "component_not_present", "products": [{"@id": "${prod}/container/a", "subcomponents": [{"@id": "pkg:generic/tar"}]}, {"@id": "${prod}/container/b", "subcomponents": [{"@id": "pkg:generic/zlib"}, {"@id": "pkg:generic/tar"}, {"@id": "pkg:generic/zlib"}]}]}]'')
+    ''vex_statements("skitarii"; "2027-01-01").statements[0] | .places == ["a", "b"] and .targets == [{place: "a", packages: ["tar"]}, {place: "b", packages: ["tar", "zlib"]}]'';
+  # A product without subcomponents: every package of that product only.
   packages_all =
     check "vex-packages-all" (doc ''[{"vulnerability": {"name": "CVE-2026-10"}, "status": "not_affected", "justification": "component_not_present", "products": [{"@id": "${prod}/container/a", "subcomponents": [{"@id": "pkg:generic/tar"}]}, {"@id": "${prod}/container/b"}]}]'')
-    ''vex_statements("skitarii"; "2027-01-01").statements[0].packages == []'';
+    ''vex_statements("skitarii"; "2027-01-01").statements[0].targets == [{place: "a", packages: ["tar"]}, {place: "b", packages: []}]'';
 
   # Names are taken literally.
   literal_names =
     check "vex-literal-names" (doc ''[{"vulnerability": {"name": "CVE-2026-10"}, "status": "not_affected", "justification": "component_not_present", "products": [{"@id": "${prod}/container/a%20b", "subcomponents": [{"@id": "pkg:generic/c%2B%2B"}]}]}]'')
-    ''vex_statements("skitarii"; "2027-01-01").statements[0] | .places == ["a%20b"] and .packages == ["c%2B%2B"]'';
+    ''vex_statements("skitarii"; "2027-01-01").statements[0] | .places == ["a%20b"] and .targets == [{place: "a%20b", packages: ["c%2B%2B"]}]'';
 
   # Review Focus 1: junk never throws.
   junk =
@@ -118,4 +119,13 @@ in {
   match_container =
     check "vex-match-container" (doc ''[{"vulnerability": {"name": "CVE-2026-10"}, "status": "not_affected", "justification": "component_not_present", "products": [{"@id": "${prod}/container/web", "subcomponents": [{"@id": "pkg:generic/tar"}]}]}]'')
     ''vex_statements("skitarii"; "2027-01-01").statements[0] as $s | ({id: "CVE-2026-10", package: "tar", image: "web"} | vex_match($s)) and (({id: "CVE-2026-10", package: "tar"} | vex_match($s)) | not) and (({id: "CVE-2026-10", package: "tar", image: "cache"} | vex_match($s)) | not) and (({id: "CVE-2026-10", package: "zlib", image: "web"} | vex_match($s)) | not)'';
+
+  # Several products, each with its packages: a package of one product is not excepted in another.
+  match_per_product =
+    check "vex-match-per-product" (doc ''[{"vulnerability": {"name": "CVE-2026-10"}, "status": "not_affected", "justification": "component_not_present", "products": [{"@id": "${prod}/container/web", "subcomponents": [{"@id": "pkg:generic/curl"}]}, {"@id": "${prod}/container/db", "subcomponents": [{"@id": "pkg:generic/openssl"}]}]}]'')
+    ''vex_statements("skitarii"; "2027-01-01").statements[0] as $s | [{package: "curl", image: "web"}, {package: "openssl", image: "web"}, {package: "openssl", image: "db"}, {package: "curl", image: "db"}] | map({id: "CVE-2026-10"} + . | vex_match($s)) == [true, false, true, false]'';
+  # A bare product next to one with packages: every package of the bare one, the named packages of the other.
+  match_per_product_bare =
+    check "vex-match-per-product-bare" (doc ''[{"vulnerability": {"name": "CVE-2026-10"}, "status": "not_affected", "justification": "component_not_present", "products": [{"@id": "${prod}/container/web", "subcomponents": [{"@id": "pkg:generic/curl"}]}, {"@id": "${prod}/container/db"}]}]'')
+    ''vex_statements("skitarii"; "2027-01-01").statements[0] as $s | [{package: "curl", image: "web"}, {package: "openssl", image: "web"}, {package: "openssl", image: "db"}, {package: "zlib", image: "db"}, {package: "curl"}] | map({id: "CVE-2026-10"} + . | vex_match($s)) == [true, false, true, true, false]'';
 }

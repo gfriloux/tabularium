@@ -974,13 +974,11 @@ vex_file() { printf '%s/vex/%s.openvex.json\n' "$(store)" "$1"; }
 # (unreadable). Written to <out>: documents are too large for arguments.
 vex_documents() {
   local host
-  {
-    for host in $(jq -r '.hosts | keys[]' "$1"); do
-      [ -f "$(vex_file "$host")" ] || continue
-      jq -nc --arg h "$host" '{host: $h}'
-      jq -cs 'if length == 1 then .[0] else null end' "$(vex_file "$host")" 2>/dev/null || echo null
-    done
-  } | jq -nc '[inputs] as $s | reduce range(0; $s | length; 2) as $i ({}; .[$s[$i].host] = $s[$i + 1])' >"$2"
+  jq -r '.hosts | keys[]' "$1" | while IFS= read -r host; do
+    [ -f "$(vex_file "$host")" ] || continue
+    jq -nc --arg h "$host" '{host: $h}'
+    jq -cs 'if length == 1 then .[0] else null end' "$(vex_file "$host")" 2>/dev/null || echo null
+  done | jq -nc '[inputs] as $s | reduce range(0; $s | length; 2) as $i ({}; .[$s[$i].host] = $s[$i + 1])' >"$2"
 }
 
 # Fleet overview, or one host in full, from the stored exports only.
@@ -1074,11 +1072,6 @@ urgent() {
   exit "$(jq -r -L "$TABULARIUM_JQ" --arg host "$host" 'include "urgency"; exit_class($host)' "$work/predicate.json")"
 }
 
-# Says whether <date> is a real YYYY-MM-DD date.
-real_date() {
-  jq -en --arg d "$1" '$d | test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}\\z") and (try ((. + "T00:00:00Z" | fromdateiso8601 | todate)[0:10] == .) catch false)' >/dev/null
-}
-
 # Writes an OpenVEX statement of the owner for one CVE of a host (does not concern us, or seen later),
 # or lists the statements of the host's document. Reads the store only; the rule is src/jq/urgency.jq.
 except() {
@@ -1109,23 +1102,20 @@ except() {
       esac
     done
   fi
-  [ -n "$host" ] || usage
+  # A plain name: the host names files of the store.
+  case "$host" in "" | . | .. | -* | */*) usage ;; esac
   now="${TABULARIUM_NOW:-$(date -u +%Y%m%dT%H%M%SZ)}"
   today="${now:0:4}-${now:4:2}-${now:6:2}"
   if [ "$list" = false ]; then
     [[ $cve =~ ^CVE-[0-9]+-[0-9]+$ ]] || usage
     [[ $reason != *$'\n'* ]] || usage
+    # The justification, the date and the reason are judged by the reader (vex_statements) on the document
+    # built; it cannot tell a past date, nor a date followed by more text.
     if [ -n "$justification" ]; then
       [ -z "$later" ] || usage
-      case "$justification" in
-        component_not_present | vulnerable_code_not_present | vulnerable_code_not_in_execute_path | \
-          vulnerable_code_cannot_be_controlled_by_adversary | inline_mitigations_already_exist) ;;
-        *) usage ;;
-      esac
     else
       [ -n "$later" ] || usage
-      real_date "$later" && [[ ! $later < $today ]] || usage
-      [ -n "${reason//[[:space:]]/}" ] || usage
+      [[ $later =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [[ ! $later < $today ]] || usage
     fi
   fi
 
@@ -1142,6 +1132,10 @@ except() {
     exit 1
   fi
   urgency_export=$(newest "$(store)/urgency")
+  # An export that does not read is as no export.
+  if [ -n "$urgency_export" ] && ! jq -es 'length == 1 and (.[0].predicate.hosts | type == "object")' "$urgency_export" >/dev/null 2>&1; then
+    urgency_export=""
+  fi
 
   if [ "$list" = true ]; then
     if [ ! -e "$doc" ]; then
@@ -1152,14 +1146,14 @@ except() {
       include "vex"; include "text";
       def entries:
         $x[0].predicate.hosts[$h]? // null
-        | if . != null and .coverage == "covered"
-          then [(.urgent, .severeNotExposed, .severeNoImageFix, .exploitedNoFix, .excepted) | arrays | .[]] else null end;
+        | if type == "object" and .coverage == "covered"
+          then [(.urgent, .severeNotExposed, .severeNoImageFix, .exploitedNoFix, .excepted) | arrays | .[] | objects] else null end;
       def dash: if . == null or . == "" then "-" else . end;
       entries as $entries
       | vex_statements($h; $today) as $v
       | ([$v.statements[] | . as $s
           | {index, row: [(.index | tostring), .id, (.places | map(. // $h) | join(", ")),
-              (if (.packages | length) == 0 then "any package" else .packages | join(", ") end),
+              (if any(.targets[]; .packages == []) then "any package" else [.targets[].packages[]] | unique | join(", ") end),
               (if .kind == "not_affected" then "not affected (\(.justification))" else "later" end),
               (.reason | dash), (.reviewBy | dash),
               (if .expired then "expired"
@@ -1170,13 +1164,11 @@ except() {
     return 0
   fi
 
-  local containers_json now_iso author
+  local containers_json now_iso author new
   containers_json=$(jq -nc '$ARGS.positional' --args -- "${containers[@]}")
   now_iso="${now:0:4}-${now:4:2}-${now:6:2}T${now:9:2}:${now:11:2}:${now:13:2}Z"
   author=$(git config user.name 2>/dev/null || true)
-  mkdir -p "$dir"
-  work=$(mktemp "$dir/.new.XXXXXX")
-  if [ -e "$doc" ]; then cat "$doc"; else echo null; fi | jq -s -c -L "$TABULARIUM_JQ" --arg host "$host" --arg repo "$(basename "$PWD")" \
+  if ! new=$(if [ -e "$doc" ]; then cat "$doc"; else echo null; fi | jq -s -c -L "$TABULARIUM_JQ" --arg host "$host" --arg repo "$(basename "$PWD")" \
     --arg author "${author:-tabularium}" --arg now "$now_iso" --arg cve "$cve" --argjson containers "$containers_json" \
     --arg package "$package" --arg justification "$justification" --arg later "$later" --arg reason "$reason" --argjson has_reason "$has_reason" '
     include "vex";
@@ -1192,8 +1184,21 @@ except() {
       then {"@context": "https://openvex.dev/ns/v0.2.0", "@id": "https://github.com/gfriloux/tabularium/vex/\($repo)/\($host)",
             author: $author, timestamp: $now, version: 1, statements: [$s]}
       else $old + {version: (($old.version | if type == "number" then . else 0 end) + 1), last_updated: $now,
-                   statements: ($old.statements + [$s])} end' >"$work" || {
+                   statements: ($old.statements + [$s])} end'); then
+    echo "tabularium: exceptions of $host not written" >&2
+    exit 1
+  fi
+  # Refused when the reader would not read the new statement, or a later's reason shows nothing.
+  jq -e -L "$TABULARIUM_JQ" --arg host "$host" --arg today "$today" --arg later "$later" --arg reason "$reason" '
+    include "vex";
+    (.statements | length - 1) as $i
+    | (any(vex_statements($host; $today).invalid[]; .index == $i) | not)
+      and ($later == "" or ($reason | gsub("[\\x{0}-\\x{1f}\\x{7f}-\\x{9f}\\x{200b}]"; "") | test("\\S")))' <<<"$new" >/dev/null || usage
+  mkdir -p "$dir"
+  work=$(mktemp "$dir/.new.XXXXXX")
+  printf '%s\n' "$new" >"$work" || {
     rm -f "$work"
+    echo "tabularium: exceptions of $host not written" >&2
     exit 1
   }
   mv -f "$work" "$doc"
@@ -1210,10 +1215,10 @@ except() {
     jq -nr -L "$TABULARIUM_JQ" --slurpfile x "$urgency_export" --arg h "$host" --arg cve "$cve" --argjson containers "$containers_json" \
       --arg package "$package" 'include "vex"; include "text";
       ($x[0].predicate.hosts[$h]? // null) as $x
-      | select($x != null and $x.coverage == "covered")
-      | [($x.urgent, $x.severeNotExposed, $x.severeNoImageFix, $x.exploitedNoFix, $x.excepted) | arrays | .[]] as $entries
+      | select(($x | type) == "object" and $x.coverage == "covered")
+      | [($x.urgent, $x.severeNotExposed, $x.severeNoImageFix, $x.exploitedNoFix, $x.excepted) | arrays | .[] | objects] as $entries
       | (if ($containers | length) == 0 then [null] else $containers end)[] as $p
-      | select([$entries[] | select(vex_match({id: $cve, places: [$p], packages: (if $package == "" then [] else [$package] end)}))] | length == 0)
+      | select([$entries[] | select(vex_match({id: $cve, targets: [{place: $p, packages: (if $package == "" then [] else [$package] end)}]}))] | length == 0)
       | "tabularium: nothing matches \($cve) on \($p // $h) in the last urgent export" | clean' >&2 2>/dev/null || true
   fi
 }

@@ -799,6 +799,19 @@ in {
     grep -Fxq 'excepted (0):' stdout
   '';
 
+  # An expired exception on a CVE the distribution will not fix: the CVE is listed with its marker, the counts stay.
+  urgent_excepted_expired_wont_fix = mkUrgent "urgent-excepted-expired-wont-fix" ''
+    image_scan
+    vex skitarii "[$(later CVE-2026-26 $P/container/web 2026-11-01 'old word')]"
+    run urgent skitarii
+    [ $rc = 10 ]
+    grep -Fxq 'severe, no image fix (3; 2 the distribution will not fix):' stdout
+    grep -Fxq '  web: 2 (fix upstream 2; 1 will not fix)' stdout
+    grep -Fxq '    9.6  CVE-2026-26  libw 1  will not fix  [exception expired 2026-11-01]' stdout
+    grep -Fxq '  old: 0 (1 will not fix)' stdout
+    absent 'CVE-2026-27' stdout
+  '';
+
   urgent_excepted_two_packages = mkUrgent "urgent-excepted-two-packages" ''
     image_scan
     vex skitarii "[$(na CVE-2026-22 $P/container/web)]"

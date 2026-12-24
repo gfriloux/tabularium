@@ -13,7 +13,7 @@ def fix_text: if .fixUnknown == true then "fix unknown" elif .fix == "wont-fix" 
 def expired_text: if .exceptionExpired != null then "  [exception expired \(.exceptionExpired | clean)]" else "" end;
 # The `severe, no image fix` list: per container (by name) a count line, then one line per CVE
 # with its packages; the fix is said once when they agree, per package otherwise. The CVEs the
-# distribution will not fix (`wont_fix_groups`) are counted apart and not listed.
+# distribution will not fix (`wont_fix_groups`) are counted apart and listed only when an exception on them expired.
 def no_fix_lines:
   def state: map(fix_text) | if index("fix unknown") != null then "fix unknown"
                              elif index("fix upstream") != null then "fix upstream" else "no fix known" end;
@@ -24,13 +24,14 @@ def no_fix_lines:
      | [.order[] as $id | .by[$id]]) as $all
   | ($all | map(select(([.[0].image, .[0].id] | IN($wont[])) | not))) as $cves
   | ($all | length - ($cves | length)) as $w
+  | ($all | map(select((([.[0].image, .[0].id] | IN($wont[])) | not) or any(.[]; .exceptionExpired != null)))) as $shown
   | ($cves | map(state)) as $states
   | (["fix upstream", "no fix known", "fix unknown"]
        | map(. as $s | ($states | map(select(. == $s)) | length) | select(. > 0) | "\($s) \(.)")
        | join(", ")) as $counted
   | "  \($all[0][0].image | clean): \($cves | length) (\($counted)"
       + (if $w > 0 then (if $counted == "" then "" else "; " end) + "\($w) will not fix" else "" end) + ")",
-    ($cves[]
+    ($shown[]
      | (map(fix_text) | unique | length == 1) as $same
      | "    \(.[0] | severity_text)  \(.[0].id | clean)  "
        + (map("\(.package | clean) \(.version | clean)" + (if $same then "" else " (\(fix_text))" end)) | join(", "))

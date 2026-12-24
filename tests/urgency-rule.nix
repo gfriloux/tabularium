@@ -213,6 +213,26 @@
     version = 1;
     inherit statements;
   };
+  # A product of host `on`: the host itself, or its container `container`; packages `packages` (none: every package).
+  product = {
+    on ? "h",
+    container ? null,
+    packages ? [],
+  }:
+    {
+      "@id" =
+        "https://github.com/gfriloux/tabularium/products/host/${on}"
+        + (
+          if container == null
+          then ""
+          else "/container/${container}"
+        );
+    }
+    // (
+      if packages == []
+      then {}
+      else {subcomponents = map (p: {"@id" = "pkg:generic/${p}";}) packages;}
+    );
   # A statement on CVE `id` for host `on` (or its container `container`), packages `packages` (none: every
   # package); `gesture` gives the status and its fields.
   stmt = {
@@ -222,24 +242,12 @@
     packages ? [],
     gesture,
   }:
+    stmtProducts id [{inherit on container packages;}] gesture;
+  # A statement on CVE `id` naming several products (arguments of `product`).
+  stmtProducts = id: products: gesture:
     {
       vulnerability.name = id;
-      products = [
-        ({
-            "@id" =
-              "https://github.com/gfriloux/tabularium/products/host/${on}"
-              + (
-                if container == null
-                then ""
-                else "/container/${container}"
-              );
-          }
-          // (
-            if packages == []
-            then {}
-            else {subcomponents = map (p: {"@id" = "pkg:generic/${p}";}) packages;}
-          ))
-      ];
+      products = map product products;
     }
     // gesture;
   notAffected = {
@@ -1526,6 +1534,68 @@ in {
                                  image: "web", fix: "not-fixed", fixUnknown: false,
                                  exception: {kind: "not_affected", justification: "vulnerable_code_not_present",
                                              reason: null, reviewBy: null, from: "severeNoImageFix"}}]
+    '';
+
+  # Several products: each keeps its own packages. web+curl and db+openssl leave the openssl of web in its list;
+  # web+curl and a bare db (g) leave every package of web but curl, and except every package of db.
+  rule_except_per_product =
+    ruleVex "rule-except-per-product"
+    (let
+      web = [
+        (ientry "CVE-2026-22" "curl" "9.1" "not-fixed")
+        (ientry "CVE-2026-22" "openssl" "9.1" "not-fixed")
+      ];
+      db = [
+        (ientry "CVE-2026-22" "openssl" "9.1" "not-fixed")
+        (ientry "CVE-2026-22" "zlib" "9.1" "not-fixed")
+      ];
+      two = imageHost {
+        di = [(img "web" web) (img "db" db)];
+        ci = {
+          web = icmp "same" [] web;
+          db = icmp "same" [] db;
+        };
+        ex = [(cont "web" true) (cont "db" true)];
+      };
+    in {
+      h = two;
+      g = two;
+    })
+    noKev
+    {
+      h = vexDoc [
+        (stmtProducts "CVE-2026-22" [
+            {
+              container = "web";
+              packages = ["curl"];
+            }
+            {
+              container = "db";
+              packages = ["openssl"];
+            }
+          ]
+          notAffected)
+      ];
+      g = vexDoc [
+        (stmtProducts "CVE-2026-22" [
+            {
+              on = "g";
+              container = "web";
+              packages = ["curl"];
+            }
+            {
+              on = "g";
+              container = "db";
+            }
+          ]
+          notAffected)
+      ];
+    }
+    ''
+      (.hosts.h.severeNoImageFix | map([.image, .package]) | sort) == [["db", "zlib"], ["web", "openssl"]]
+      and (.hosts.h.excepted | map([.image, .package]) | sort) == [["db", "openssl"], ["web", "curl"]]
+      and (.hosts.g.severeNoImageFix | map([.image, .package]) | sort) == [["web", "openssl"]]
+      and (.hosts.g.excepted | map([.image, .package]) | sort) == [["db", "openssl"], ["db", "zlib"], ["web", "curl"]]
     '';
 
   # A statement on the host excepts the host's entry, never the same CVE in a container; and the reverse.

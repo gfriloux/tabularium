@@ -238,7 +238,7 @@ Staleness, two cases:
 | Case | Behaviour |
 |---|---|
 | The file is edited after the export | Not seen until `tabularium urgent` runs again; `except` says so (`rerun: …`) |
-| A review date passes after the export | `status` (jq's clock) and the site (its generation time, `utc_now`) compare `exceptions.nextReview` with today: once it is past, the host's urgency figures read `outdated (tabularium urgent)` (`-` on the site), as for a host scanned again since. An expired "later" is never shown as still excepted |
+| A review date passes after the export | `status` (the shell's day: `TABULARIUM_NOW`, else `date -u`, passed to jq) and the site (its generation time, `utc_now`) compare `exceptions.nextReview` with today: once it is past, the host's urgency figures read `outdated (tabularium urgent)` (`-` on the site), as for a host scanned again since. An expired "later" is never shown as still excepted |
 
 ## Tests
 
@@ -290,7 +290,11 @@ Documented as built in [exceptions.md](../../exceptions.md).
 | `--list`: CVE, where, package, gesture, reason, review date, state | A leading column, the statement's index in the document, no header; an invalid statement shows `invalid (<why>)`; `matches nothing` needs an `urgent` export covering the host, else a valid statement is `active` |
 | `except` refuses only bad arguments (64) | Also exit 1 when no deployment is recorded for the host and when the host's document is unreadable; a reason with a newline is refused (64); today is a valid review date |
 | Warning for a statement that matches nothing | `tabularium: nothing matches <CVE> on <container or host> in the last urgent export`, one per product, only when the export covers the host |
-| `src/jq/vex.jq` free to share helpers | jq 1.8.2 aborts (`expand_call_arglist: Unknown function type`) when a module reached through another module (`status.jq` → `urgency.jq` → `vex.jq`) has a top-level function calling a top-level function of the same module: `vex_statements` spells the host IRI prefix itself, no call between the top-level definitions |
+| `src/jq/vex.jq` free to share helpers | jq 1.8.2 aborts (`expand_call_arglist: Unknown function type`) when a module reached only through another module (`status.jq` → `urgency.jq` → `vex.jq`, not also included by the main program) has a top-level function calling another top-level function of its own: `vex_statements` spells the host IRI prefix itself, no call between the top-level definitions. `text.jq` (`table` calls `clean`) is fine: programs include it directly |
+| Plan, Task 3: subcomponents of all products merged, matched as places × packages | Wrong: products `web`+`curl` and `db`+`openssl` excepted `openssl` in `web`; a bare product next to one with packages excepted every package of both. Matched per product: a statement keeps `targets: [{place, packages}]`, one per product (`[]`: every package of that place); `places` stays (the targets' places). `--list` shows the packages of all targets, de-duplicated, or `any package` when one target has none |
+| `except` checks its arguments in the shell | The new document is built, then read by `vex_statements`: refused (64, nothing written) when the new statement is invalid; the shell keeps the date shape, the past date, the newline. Also refused (64): a `--later` reason with no visible character once control characters and U+200B are removed (U+00A0, U+3000 pass jq's `\s`, not bash's); a host that is empty, `.`, `..`, starts with `-` or holds `/` |
+| A jq failure while building the document | `tabularium: exceptions of <host> not written`, exit 1, file untouched |
+| `--list` with an unreadable newest `urgency` export | Read as no export: `active`, no warning on the write path |
 | Fixtures of `tests/urgent.nix` | Shared with `tests/except.nix` in `tests/urgent-prelude.nix` |
 | `tests/vex-jq.nix` not planned | `src/jq/vex.jq` alone |
 | `status` and the site show the same cells | The `status` overview has no `excepted` column (a line of `status <host>`, a column of `urgent`); the fleet page of the site has one |

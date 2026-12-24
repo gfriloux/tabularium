@@ -13,11 +13,13 @@
         run urgent
         [ $rc = 10 ]
       }
-      # refuse <args>: tabularium except must exit 64 and write nothing.
+      # snap: the store's paths and file contents, to show a refusal left it untouched.
+      snap() { (cd $st && find . | sort && find . -type f -exec sha256sum {} + | sort); }
+      # refuse <args>: tabularium except must exit 64 and write nothing (not even the directory).
       refuse() {
         run except "$@"
         [ $rc = 64 ]
-        [ ! -e $D ]
+        [ ! -e $st/vex ]
       }
       ${script}
     '';
@@ -92,7 +94,9 @@ in {
     jq -e '(.statements | length) == 1 and (.statements[0].products | map(."@id" | sub(".*/"; "")) == ["web", "cache"])' $D >/dev/null
   '';
 
+  # Refused before anything is written; the host has a record, so the reader's verdict is reached.
   except_refused = mkExcept "except-refused" ''
+    scanned
     refuse skitarii
     refuse skitarii CVE-2026-23
     refuse skitarii CVE-2026-23 --bogus
@@ -233,5 +237,57 @@ in {
     run except skitarii --list
     [ $rc = 1 ]
     grep -Fq 'tabularium: exceptions of skitarii unreadable' stderr
+  '';
+
+  # A --later reason the reader would refuse, or without a visible character: refused, nothing written.
+  except_reason_invisible = mkExcept "except-reason-invisible" ''
+    scanned
+    snap >before
+    for r in '\xc2\xa0' '\xe2\x80\x8b' '\xc2\x85' '\xe3\x80\x80' ' \xe2\x80\x8b\t'; do
+      run except skitarii CVE-2026-23 --container cache --later 2027-03-01 --reason "$(printf "$r")"
+      [ $rc = 64 ]
+      snap >after
+      diff before after
+    done
+    # With a document already there, the same.
+    run except skitarii CVE-2026-23 --container cache --later 2027-03-01 --reason r
+    [ $rc = 0 ]
+    snap >before
+    run except skitarii CVE-2026-23 --container cache --later 2027-03-01 --reason "$(printf '\xc2\xa0')"
+    [ $rc = 64 ]
+    snap >after
+    diff before after
+  '';
+
+  # A host that is not a plain name: refused, nothing written, even with a document in the store.
+  except_bad_host = mkExcept "except-bad-host" ''
+    scanned
+    run except skitarii CVE-2026-23 --container cache --not-affected component_not_present
+    [ $rc = 0 ]
+    snap >before
+    for h in ../vex skitarii/../skitarii .. . -x ""; do
+      run except "$h" CVE-2026-23 --not-affected component_not_present
+      [ $rc = 64 ]
+      snap >after
+      diff before after
+    done
+    run except ../vex --list
+    [ $rc = 64 ]
+  '';
+
+  # The newest urgency export does not read: as without export (active, no warning, no jq error).
+  except_unreadable_export = mkExcept "except-unreadable-export" ''
+    scanned
+    run except skitarii CVE-2026-23 --container cache --not-affected component_not_present
+    for body in 'not json' '{"predicate": "x"}' '{"predicate": {"hosts": {"skitarii": 3}}}'; do
+      printf '%s\n' "$body" >$st/urgency/20261109T130000Z.json
+      run except skitarii --list
+      [ $rc = 0 ]
+      grep -Eq '^0 +CVE-2026-23 .* active$' stdout
+      [ ! -s stderr ]
+      run except skitarii CVE-2026-999 --not-affected component_not_present
+      [ $rc = 0 ]
+      [ ! -s stderr ]
+    done
   '';
 }

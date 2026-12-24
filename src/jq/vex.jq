@@ -16,7 +16,8 @@ def vex_readable:
   and (.statements | type == "array");
 
 # Input: a readable document. Its statements of the two gestures, read, and the
-# ones that except nothing, with their index and why. Never throws.
+# ones that except nothing, with their index and why. Never throws. A statement's
+# `targets` are its products, one each: {place, packages} ([]: every package).
 def vex_statements($host; $today):
   def labels: ["component_not_present", "vulnerable_code_not_present",
                "vulnerable_code_not_in_execute_path",
@@ -26,8 +27,8 @@ def vex_statements($host; $today):
     try ((. + "T00:00:00Z" | fromdateiso8601 | todate)[0:10] == .) catch false;
   def iri: type == "object" and (.["@id"] | type == "string");
   # Input: a product. The container it names ([null]: the host), [] when it is not one of this host's.
-  # The IRI is vex_product's, spelled out: jq 1.8.2 aborts when a function of a module reached through
-  # another module (status.jq → urgency → vex) calls a function of its own module.
+  # The IRI is vex_product's, spelled out: jq 1.8.2 aborts when a top-level function of a module reached only
+  # through another module (status.jq → urgency → vex) calls another top-level function of its own.
   def place:
     ("https://github.com/gfriloux/tabularium/products/host/" + $host) as $h
     | .["@id"] as $id
@@ -79,18 +80,16 @@ def vex_statements($host; $today):
                   expired: ($s.status == "under_investigation" and $today > $later.d),
                   timestamp: ($s.timestamp | if type == "string" and . != "" then . else $doc_ts end),
                   places: ([$products[] | place[0]] | unique),
-                  packages: (if all($products[]; (.subcomponents // []) | length > 0)
-                             then [$products[] | subcomponents[] | package[0]] | unique
-                             else [] end)}}
+                  targets: [$products[] | {place: place[0], packages: ([subcomponents[] | package[0]] | unique)}]}}
           end
       end;
   [.statements | to_entries[] | {index: .key} + judge(.value)] as $judged
   | {statements: [$judged[] | select(.ok) | {index} + .ok],
      invalid: [$judged[] | select(.invalid) | {index} + .invalid]};
 
-# Input: an entry {id, package, image?}. Does the statement $s concern it?
+# Input: an entry {id, package, image?}. Does the statement $s concern it? Per product (a target): its place,
+# and one of its own packages ([]: every package of that place).
 def vex_match($s):
   . as $e
   | .id == $s.id
-  and any($s.places[]; . == ($e.image // null))
-  and ($s.packages == [] or any($s.packages[]; . == $e.package));
+  and any($s.targets[]; .place == ($e.image // null) and (.packages == [] or any(.packages[]; . == $e.package)));

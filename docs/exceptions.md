@@ -34,13 +34,15 @@ tabularium urgent skitarii
 | Without `--container` | The statement is about the host's own entries (not its containers: a container is another product) |
 | `--container` | Repeatable: one statement, several containers |
 | `--package` | One package, by name alone; absent: every package |
+| Identifier | `CVE-N-N` only: an entry whose id is not one (grype falls back to GHSA or distribution ids) can be excepted only by editing the file |
 | `--reason` | Optional with `--not-affected`, mandatory with `--later`; one line |
-| Refused (exit 64) | Unknown justification, a date that is not a date or is past (today is allowed), `--later` without a reason, both gestures or neither, an identifier not shaped `CVE-N-N` |
-| Exit 1 | No deployment recorded for the host; the host's document unreadable (`tabularium: exceptions of <host> unreadable`) |
+| Refused (exit 64), nothing written | Unknown justification, a date that is not a date or is past (today is allowed), `--later` without a reason or with a reason without a visible character (control characters and U+200B removed; U+00A0, U+3000 alone), a reason with a newline, both gestures or neither, an identifier not shaped `CVE-N-N`, a host that is empty, `.`, `..`, starts with `-` or holds `/`, any statement the reader would list as invalid (the new document is read before it is written) |
+| Exit 1 | No deployment recorded for the host; the host's document unreadable (`tabularium: exceptions of <host> unreadable`); the document could not be built (`tabularium: exceptions of <host> not written`, file untouched) |
 | Output | `<CVE>  <where>  <package>  <gesture>`, then `rerun: tabularium urgent <host>` |
 | Warning (stderr) | `tabularium: nothing matches <CVE> on <where> in the last urgent export`, one per product; the statement is written anyway (a typo in a container name must be seen) |
-| `--list` | One line per statement, no header: index, CVE, where, package, gesture, reason, review date, state |
-| `--list` states | `active`, `expired`, `matches nothing` (judged on the newest `urgent` export; without one a valid statement is `active`), `invalid (<why>)` |
+| `--list` | One line per statement, no header: index, CVE, where, package, gesture, reason, review date, state; `no exception` without document |
+| `--list` package column | The packages of all products, de-duplicated; `any package` when one product has none |
+| `--list` states | `active`, `expired`, `matches nothing` (judged on the newest `urgent` export; without one, or when it does not read, a valid statement is `active`), `invalid (<why>)` |
 
 The statement does not reach the rule until `tabularium urgent` runs again.
 `TABULARIUM_NOW` overrides the clock (tests only).
@@ -58,7 +60,12 @@ vulnerability data.
 | CVE | `vulnerability.name`, matched exactly |
 | Host | product `@id` `https://github.com/gfriloux/tabularium/products/host/<host>`, the host of the file |
 | Container | product `@id` `…/products/host/<host>/container/<name>` |
-| Package | `products[].subcomponents[].@id` `pkg:generic/<name>`, optional |
+| Package | `products[].subcomponents[].@id` `pkg:generic/<name>`, optional, per product |
+
+| Several products | Match |
+|---|---|
+| `web` + `curl`, `db` + `openssl` | `curl` in `web`, `openssl` in `db`; not `openssl` in `web` |
+| `web` + `curl`, `db` bare | `curl` in `web`, every package of `db` |
 
 Removing a statement, or changing one, is an edit of the file: by hand, or
 with `vexctl` (it keeps `status_notes`, where the review date lives).
@@ -92,9 +99,9 @@ once per CVE and container).
 | Case | Behaviour |
 |---|---|
 | No file | No exception, nothing said, `excepted` is `0` |
-| Not JSON, not an OpenVEX document (`@context` starting `https://openvex.dev/ns`, `statements` array), several documents | Nothing excepted; stderr `tabularium: exceptions of <host> unreadable`; `excepted` is `?`; exit 11 (10 when something is urgent). The other cells keep their figures |
+| Not JSON, not an OpenVEX document (`@context` starting `https://openvex.dev/ns`, `statements` array), several documents | Nothing excepted; stderr `tabularium: exceptions of <host> unreadable` (for a covered host only); `excepted` is `?`; exit 11 (10 when something is urgent). The other cells keep their figures |
 | One statement invalid | It excepts nothing, the others apply; `exceptions: statement <n> invalid (<why>) <CVE>` in `urgent <host>`; exit code unchanged |
-| Expired | The CVE is back in its list, `[exception expired <date>]`; counted `[N expired]` in the `excepted` cell |
+| Expired | The CVE is back in its list, `[exception expired <date>]`; counted `[N expired]` in the `excepted` cell; a CVE the distribution will not fix is listed under its container with the marker, counts unchanged |
 | Matches nothing (CVE gone, typo) | Counted nowhere; `except --list` says `matches nothing` |
 
 Invalid statement reasons: `unknown status`, `no vulnerability name`,
