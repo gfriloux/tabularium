@@ -1,0 +1,117 @@
+/*
+ * Bronze and its verdigris. The Tabularium kept the laws of Rome on bronze
+ * tables: verdigris is the working colour (links, focus), bronze is kept for
+ * one place, the rule under a table's header. Light theme: the grey-green tuff
+ * of the building. Dark theme: the wax of a writing tablet.
+ */
+
+:root {
+  --tab-font-display: 'Marcellus', 'Iowan Old Style', 'Palatino Linotype', serif;
+  --sl-font: 'Atkinson Hyperlegible Next Variable';
+  --sl-font-mono: 'Atkinson Hyperlegible Mono Variable';
+
+  /* Dark: wax tablet. */
+  --sl-color-white: #f2f5ef;
+  --sl-color-gray-1: #e3e8df;
+  --sl-color-gray-2: #c2cabf;
+  --sl-color-gray-3: #8f9a8e;
+  --sl-color-gray-4: #57625a;
+  --sl-color-gray-5: #323b35;
+  --sl-color-gray-6: #1e2622;
+  --sl-color-black: #141a17;
+  --sl-color-accent-low: #12332c;
+  --sl-color-accent: #6fc2ac;
+  --sl-color-accent-high: #c9ebe1;
+  --tab-bronze: #d9a441;
+  --tab-stone: #57625a;
+  --tab-stone-deep: #323b35;
+}
+
+:root[data-theme='light'] {
+  /* Light: tuff. */
+  --sl-color-white: #18201c;
+  --sl-color-gray-1: #1e2622;
+  --sl-color-gray-2: #323b35;
+  --sl-color-gray-3: #57625a;
+  --sl-color-gray-4: #7c877e;
+  --sl-color-gray-5: #bfc6bc;
+  --sl-color-gray-6: #e6e9e1;
+  --sl-color-gray-7: #eef0ea;
+  --sl-color-black: #f6f7f3;
+  --sl-color-accent-low: #d5ebe4;
+  --sl-color-accent: #1f6b5c;
+  --sl-color-accent-high: #0f3a31;
+  --tab-bronze: #8a5a14;
+  --tab-stone: #9aa59b;
+  --tab-stone-deep: #bfc6bc;
+}
+
+/* Titles: an inscriptional face with a lowercase, set at its one weight. */
+h1,
+h2,
+.site-title {
+  font-family: var(--tab-font-display);
+  font-weight: 400;
+  letter-spacing: 0.01em;
+}
+
+.site-title {
+  font-size: var(--sl-text-2xl);
+}
+
+/* Tables are the content of this documentation, and the one place bronze is used. */
+.sl-markdown-content table:not(:where(.not-content *)) {
+  font-size: var(--sl-text-sm);
+}
+
+.sl-markdown-content th:not(:where(.not-content *)) {
+  font-family: var(--tab-font-display);
+  font-weight: 400;
+  font-size: var(--sl-text-base);
+  color: var(--sl-color-white);
+  border-bottom: 2px solid var(--tab-bronze);
+}
+
+.sl-markdown-content td:not(:where(.not-content *)) {
+  border-bottom: 1px solid var(--sl-color-gray-5);
+  vertical-align: top;
+}
+
+.sl-markdown-content tr:nth-child(2n):not(:where(.not-content *)) {
+  background-color: transparent;
+}
+
+[data-theme='light'] .sl-markdown-content td:not(:where(.not-content *)) {
+  border-bottom-color: var(--sl-color-gray-6);
+}
+
+/* Squared corners: engraved plates, not pills. */
+.sl-link-button {
+  border-radius: 3px;
+}
+
+/* The home page: the name and the building side by side, close to the content. */
+@media (min-width: 50rem) {
+  .hero {
+    grid-template-columns: 6fr 5fr;
+    padding-block: 3rem 2rem;
+  }
+}
+
+/* The arcade of the home page. */
+.tab-arcade {
+  width: 100%;
+  height: auto;
+}
+
+.tab-stone {
+  fill: var(--tab-stone);
+}
+
+.tab-stone-deep {
+  fill: var(--tab-stone-deep);
+}
+
+.tab-bronze {
+  fill: var(--tab-bronze);
+}
