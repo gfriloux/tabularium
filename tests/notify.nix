@@ -1,6 +1,9 @@
 # tabularium notify: the file that declares the channels, their delivery, and `notify --test`.
 {pkgs}: let
   inherit (import ./lib.nix {inherit pkgs;}) mkTest;
+  inherit (import ./store-helpers.nix {inherit pkgs;}) S C fixed;
+  prelude = import ./urgent-prelude.nix {inherit pkgs;};
+  other = "/nix/store/00000000000000000000000000000001-nixos-system-clochette-26.11.20261020.02c087f";
   mkNotify = name: script:
     mkTest name ''
       st=$TABULARIUM_STORE/nixos
@@ -23,6 +26,16 @@
       hook=$TMPDIR/hook.sh
       printf '#!${pkgs.runtimeShell}\ncat >$TMPDIR/hook.in\n' >$hook
       chmod +x $hook
+      ${script}
+    '';
+  # mkUrgentNotify: mkNotify with the store fixtures of the urgent tests (severe_scan: one urgent CVE on skitarii).
+  mkUrgentNotify = name: script:
+    mkNotify name ''
+      ${prelude}
+      # team: a webhook channel (detail $1, default none); the body lands in $TMPDIR/webhook.body.
+      team() { cfg '{"channels":[{"name":"team","type":"webhook","url":"https://hooks.example.org/secret-token-1234","detail":"'"''${1:-none}"'"}]}'; }
+      # sent_clear: forgets what the fakes received.
+      sent_clear() { rm -f $TMPDIR/webhook.body $TMPDIR/webhook.urls $TMPDIR/sendmail.log $TMPDIR/hook.in; }
       ${script}
     '';
   allThree = ''
@@ -243,5 +256,227 @@ in {
     grep -Eq '^team +webhook +delivered$' stdout
     grep -Eq '^hook +command +delivered$' stdout
     [ -e $TMPDIR/hook.in ]
+  '';
+
+  notify_urgent_no_flag = mkUrgentNotify "notify-urgent-no-flag" ''
+    severe_scan 0
+    team full
+    run urgent
+    [ $rc = 10 ]
+    nothing_sent
+    if [ -e $TMPDIR/webhook.body ] || [ -e $st/notify/team.json ]; then exit 1; fi
+    cfg 'not json'
+    TABULARIUM_NOW=20261109T120100Z run urgent
+    [ $rc = 10 ]
+    absent notify stderr
+  '';
+
+  notify_urgent_invalid = mkUrgentNotify "notify-urgent-invalid" ''
+    severe_scan 0
+    run urgent --notify
+    [ $rc = 1 ]
+    grep -q "^tabularium: notify: $st/notify.json: ." stderr
+    cfg '{"channels":[{"name":"a","type":"sms"}]}'
+    run urgent --notify
+    [ $rc = 1 ]
+    if [ -e $st/urgency ] || [ -e $st/notify ]; then exit 1; fi
+    nothing_sent
+  '';
+
+  notify_urgent_none = mkUrgentNotify "notify-urgent-none" ''
+    severe_scan 0
+    team
+    run urgent --notify
+    [ $rc = 10 ]
+    [ "$(jq -c . $TMPDIR/webhook.body)" = '{"source":"tabularium","detail":"none","text":"tabularium: news on 1 host. Run: tabularium urgent","hosts":1}' ]
+    absent skitarii $TMPDIR/webhook.body
+    absent CVE- $TMPDIR/webhook.body
+    absent nixos $TMPDIR/webhook.body
+    absent openssl $TMPDIR/webhook.body
+    absent secret-token stdout
+    absent secret-token stderr
+    if grep -rq secret-token $st/notify; then exit 1; fi
+  '';
+
+  notify_urgent_full = mkUrgentNotify "notify-urgent-full" ''
+    severe_scan 0
+    team full
+    run urgent --notify
+    [ $rc = 10 ]
+    jq -e '.detail == "full" and .repository == "nixos" and .since == null and .hosts == 1
+      and (.events[0] | .host == "skitarii" and .kind == "urgent" and .id == "CVE-2026-1")' $TMPDIR/webhook.body
+    jq -r .text $TMPDIR/webhook.body >text
+    [ "$(head -n1 text)" = 'tabularium: nixos:' ]
+    grep -Eq '^  skitarii  \+ urgent     9\.8  CVE-2026-1  openssl  ' text
+    # a second run: the channel's state gives the date
+    sent_clear
+    cvex skitarii 20261108T102800Z "$main" ${S} "$update0" "$(withfixed '[${fixed "CVE-2026-1" "openssl" "9.8"},${fixed "CVE-2026-2" "zlib" "9.6"}]')"
+    TABULARIUM_NOW=20261109T120100Z run urgent --notify
+    jq -e '.since == "2026-11-09T12:00:00Z" and (.events | map(.id) == ["CVE-2026-2"])' $TMPDIR/webhook.body
+    [ "$(jq -r .text $TMPDIR/webhook.body | head -n1)" = 'tabularium: nixos, since 2026-11-09 12:00:' ]
+  '';
+
+  notify_urgent_mail = mkUrgentNotify "notify-urgent-mail" ''
+    severe_scan 0
+    cfg '{"channels":[{"name":"me","type":"mail","to":["owner@example.org"],"detail":"full"}]}'
+    run urgent --notify
+    [ $rc = 10 ]
+    grep -Fxq 'Subject: tabularium: news on 1 host' $TMPDIR/sendmail.log
+    [ "$(grep -c '^Subject:' $TMPDIR/sendmail.log)" = 1 ]
+    grep -Eq '^  skitarii  \+ urgent     9\.8  CVE-2026-1  openssl' $TMPDIR/sendmail.log
+    sent_clear
+    cfg '{"channels":[{"name":"me2","type":"mail","to":["owner@example.org"]}]}'
+    TABULARIUM_NOW=20261109T120100Z run urgent --notify
+    grep -Fxq 'Subject: tabularium: news on 1 host' $TMPDIR/sendmail.log
+    grep -Fxq 'tabularium: news on 1 host. Run: tabularium urgent' $TMPDIR/sendmail.log
+    absent skitarii $TMPDIR/sendmail.log
+    absent CVE- $TMPDIR/sendmail.log
+  '';
+
+  notify_urgent_clean = mkUrgentNotify "notify-urgent-clean" ''
+    skitarii "$update0" "$(withfixed '[{"id":"CVE-2026-1","package":"open\nBcc: x@y","version":"1.0","severity":"9.8"}]')"
+    kev $TMPDIR/kev.json CVE-2026-1
+    export FAKE_KEV=$TMPDIR/kev.json
+    cfg '{"channels":[{"name":"me","type":"mail","to":["owner@example.org"],"detail":"full"}]}'
+    run urgent --notify
+    [ $rc = 10 ]
+    absent '^Bcc:' $TMPDIR/sendmail.log
+    grep -q 'open?Bcc: x@y' $TMPDIR/sendmail.log
+  '';
+
+  notify_urgent_once = mkUrgentNotify "notify-urgent-once" ''
+    severe_scan 0
+    team full
+    run urgent --notify
+    [ -e $TMPDIR/webhook.body ]
+    sent_clear
+    TABULARIUM_NOW=20261109T120100Z run urgent --notify
+    [ $rc = 10 ]
+    nothing_sent
+    if [ -e $TMPDIR/webhook.body ]; then exit 1; fi
+    jq -e '.export == "20261109T120100Z.json"' $st/notify/team.json
+  '';
+
+  notify_urgent_retry = mkUrgentNotify "notify-urgent-retry" ''
+    severe_scan 0
+    team full
+    echo 500 >$TMPDIR/webhook.status
+    run urgent --notify
+    [ $rc = 10 ]
+    grep -Fxq 'tabularium: notify team failed (HTTP 500)' stderr
+    absent secret-token stderr
+    if [ -e $st/notify/team.json ]; then exit 1; fi
+    echo 200 >$TMPDIR/webhook.status
+    sent_clear
+    TABULARIUM_NOW=20261109T120100Z run urgent --notify
+    [ $rc = 10 ]
+    jq -e '.events[0].id == "CVE-2026-1"' $TMPDIR/webhook.body
+    jq -e '.export == "20261109T120100Z.json"' $st/notify/team.json
+  '';
+
+  # An expired exception and nothing else: no 10, no 11, so a failed delivery gives 12.
+  notify_urgent_retry_twelve = mkUrgentNotify "notify-urgent-retry-twelve" ''
+    severe_scan 0
+    vex skitarii "[$(na CVE-2026-1 $P),$(later CVE-2026-4 $P 2026-11-01 'old word')]"
+    team full
+    echo 500 >$TMPDIR/webhook.status
+    run urgent --notify
+    [ $rc = 12 ]
+    grep -Fxq 'tabularium: notify team failed (HTTP 500)' stderr
+    if [ -e $st/notify/team.json ]; then exit 1; fi
+    echo 200 >$TMPDIR/webhook.status
+    sent_clear
+    TABULARIUM_NOW=20261109T120100Z run urgent --notify
+    [ $rc = 0 ]
+    jq -e '(.events | length == 1) and .events[0].kind == "expired" and .events[0].id == "CVE-2026-4"' $TMPDIR/webhook.body
+    jq -e '.export == "20261109T120100Z.json"' $st/notify/team.json
+  '';
+
+  notify_urgent_two_readers = mkUrgentNotify "notify-urgent-two-readers" ''
+    severe_scan 0
+    team full
+    run urgent
+    [ $rc = 10 ]
+    TABULARIUM_NOW=20261109T120100Z run urgent --notify
+    grep -Fxq 'since 2026-11-09 12:00: no change' stdout
+    jq -e '.events | map(.id) | index("CVE-2026-1") != null' $TMPDIR/webhook.body
+  '';
+
+  notify_urgent_stale = mkUrgentNotify "notify-urgent-stale" ''
+    severe_scan 0
+    cfg '{"channels":[
+      {"name":"team","type":"webhook","url":"https://hooks.example.org/secret-token-1234"},
+      {"name":"full","type":"command","command":["'$hook'"],"detail":"full"}]}'
+    run urgent --notify
+    [ $rc = 10 ]
+    sent_clear
+    # a new deployment: the scan is of another toplevel, the host is stale
+    rec skitarii 20261109T100000Z ${C} ${other}
+    TABULARIUM_NOW=20261109T120100Z run urgent --notify
+    jq -e '.hosts == 1 and .detail == "none"' $TMPDIR/webhook.body
+    jq -e '.events | map(.kind) == ["unknown"]' $TMPDIR/hook.in
+    sent_clear
+    # scanned again: one more urgent CVE
+    cvex skitarii 20261109T110000Z "$main" ${other} "$update0" "$(withfixed '[${fixed "CVE-2026-1" "openssl" "9.8"},${fixed "CVE-2026-2" "zlib" "9.6"}]')"
+    TABULARIUM_NOW=20261109T120200Z run urgent --notify
+    [ "$(jq -c '.events | map([.kind, .id])' $TMPDIR/hook.in)" = '[["urgent","CVE-2026-2"]]' ]
+  '';
+
+  notify_urgent_host = mkUrgentNotify "notify-urgent-host" ''
+    skitarii
+    rec clochette 20261107T213427Z ${C} ${other}
+    cvex clochette 20261108T102706Z "$main" ${other} "$update0" "$update0"
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    team
+    run urgent --notify
+    [ $rc = 0 ]
+    nothing_sent
+    cvex skitarii 20261108T102800Z "$main" ${S} "$update0" "$(withfixed '[${fixed "CVE-2026-1" "openssl" "9.8"}]')"
+    cvex clochette 20261108T102800Z "$main" ${other} "$update0" "$(withfixed '[${fixed "CVE-2026-2" "zlib" "9.1"}]')"
+    TABULARIUM_NOW=20261109T120100Z run urgent skitarii --notify
+    jq -e '.hosts == 2' $TMPDIR/webhook.body
+    rm $st/notify/team.json $TMPDIR/webhook.body
+    TABULARIUM_NOW=20261109T120200Z run urgent --notify skitarii
+    jq -e '.hosts == 2' $TMPDIR/webhook.body
+    run urgent a b --notify
+    [ $rc = 64 ]
+  '';
+
+  notify_urgent_empty = mkUrgentNotify "notify-urgent-empty" ''
+    severe_scan 0
+    cfg '{"channels":[]}'
+    run urgent
+    [ $rc = 10 ]
+    TABULARIUM_NOW=20261109T120100Z run urgent --notify
+    [ $rc = 10 ]
+    nothing_sent
+  '';
+
+  notify_urgent_same_second = mkUrgentNotify "notify-urgent-same-second" ''
+    severe_scan 0
+    team full
+    run urgent --notify
+    sum=$(cksum <$st/notify/team.json)
+    sent_clear
+    run urgent --notify
+    [ $rc = 3 ]
+    nothing_sent
+    if [ -e $TMPDIR/webhook.body ]; then exit 1; fi
+    [ "$(cksum <$st/notify/team.json)" = "$sum" ]
+  '';
+
+  notify_urgent_bad_state = mkUrgentNotify "notify-urgent-bad-state" ''
+    severe_scan 0
+    team full
+    mkdir -p $st/notify
+    echo 'not json' >$st/notify/team.json
+    run urgent --notify
+    jq -e '.events[0].id == "CVE-2026-1"' $TMPDIR/webhook.body
+    jq -e '.hosts.skitarii' $st/notify/team.json
+    echo '[]' >$st/notify/team.json
+    sent_clear
+    TABULARIUM_NOW=20261109T120100Z run urgent --notify
+    jq -e '.events[0].id == "CVE-2026-1"' $TMPDIR/webhook.body
   '';
 }

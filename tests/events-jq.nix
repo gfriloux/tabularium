@@ -223,6 +223,98 @@ in {
       and (events(null; .c) | map([.host, .kind, .id // .why]))
         == [["a", "urgent", "CVE-2026-4"], ["a", "urgent", "CVE-2026-5"], ["a", "urgent", "CVE-2026-3"], ["a", "exploited", "CVE-2026-24"], ["a", "expired", "CVE-2026-22"], ["b", "unknown", "stale"]]
       and (events(seen(null; .c; "c.json"); .f) | map(.kind)) == ["unknown", "urgent", "exploited", "expired", "resolved", "resolved", "resolved", "resolved"]'';
+  lines =
+    check "events-lines" {
+      state = {
+        generatedAt = "2026-12-20T16:33:00Z";
+        hosts = {};
+      };
+      events = [
+        {
+          host = "alpha";
+          kind = "resolved";
+          list = "urgent";
+          id = "CVE-2026-1";
+          image = null;
+          packages = ["openssl"];
+          severity = null;
+        }
+        {
+          host = "alpha";
+          kind = "resolved";
+          list = "exploitedNoFix";
+          id = "CVE-2026-24";
+          image = "web";
+          packages = [];
+          severity = null;
+        }
+        {
+          host = "beta";
+          kind = "unknown";
+          why = "stale";
+        }
+        {
+          host = "skitarii";
+          kind = "urgent";
+          id = "CVE-2026-1";
+          image = null;
+          packages = ["openssl"];
+          severity = "9.8";
+          action = "deploy";
+          tier = "solid";
+        }
+        {
+          host = "skitarii";
+          kind = "urgent";
+          id = "CVE-2026-2";
+          image = null;
+          packages = ["zlib"];
+          severity = "9.6";
+          action = "update";
+          tier = "solid";
+          expired = "2027-01-15";
+        }
+        {
+          host = "skitarii";
+          kind = "exploited";
+          id = "CVE-2026-24";
+          image = "web";
+          packages = ["libk" "libk-common"];
+          severity = "8.8";
+        }
+        {
+          host = "skitarii";
+          kind = "expired";
+          id = "CVE-2026-22";
+          image = "web";
+          packages = ["curl"];
+          severity = "9.3";
+          list = "severeNoImageFix";
+          date = "2027-01-15";
+        }
+        {
+          host = null;
+          kind = "unknown";
+          why = "no KEV catalogue";
+        }
+      ];
+      want = [
+        "since 2026-12-20 16:33:"
+        "  alpha     - urgent     CVE-2026-1  openssl"
+        "  alpha     - exploited  CVE-2026-24  web"
+        "  beta      ? unknown    stale"
+        "  skitarii  + urgent     9.8  CVE-2026-1  openssl  deploy"
+        "  skitarii  + urgent     9.6  CVE-2026-2  zlib  update  exception expired 2027-01-15"
+        "  skitarii  + exploited  8.8  CVE-2026-24  web: libk, libk-common"
+        "  skitarii  + expired    CVE-2026-22  web: curl  (2027-01-15, severe, no image fix)"
+        "  ? unknown    no KEV catalogue"
+      ];
+    } ''
+      .state as $s | .events as $e
+      | [since_lines($s; $e; "")] == .want
+      and ([since_lines($s; $e; "beta")] == ["since 2026-12-20 16:33:", "  beta  ? unknown    stale", "  ? unknown    no KEV catalogue"])
+      and ([since_lines($s; []; "")] == ["since 2026-12-20 16:33: no change"])
+      and ([since_lines(null; $e; "")] == [])'';
   host_unknown = check "host-unknown" {
     h = [(host {coverage = "stale";}) (host {unknown = ["deploy"];}) (host {exceptions = {unreadable = true;};}) (host {}) (host {} // {coverage = null;})];
   } ''.h | map(host_unknown) == ["stale", "comparison unknown", "exceptions unreadable", null, "unknown"]'';

@@ -121,20 +121,46 @@ def event_line:
            + (if .expired != null then "  exception expired \(.expired | clean)" else "" end)) end) as $rest
   | "\($mark) \($label)  \($rest)";
 
+# One line per event, the hosts padded to the longest one; the event without host has no host column.
+def ev_lines($es):
+  ([$es[] | .host | select(. != null) | clean | length] | max // 0) as $w
+  | $es[] | "  \(if .host == null then "" else (.host | clean) + " " * ($w - (.host | clean | length)) + "  " end)\(event_line)";
+
+# The date of a seen state as the terminal and the messages say it (UTC, to the minute).
+def ev_since: "\(.generatedAt[0:10]) \(.generatedAt[11:16])";
+
 # The lines `urgent` prints about changes: a header with the seen state's date, one line per event (of $host, or all
 # when it is empty; the event without host always), or nothing without a usable state.
 def since_lines($state; $events; $host):
   if ($state | state_ok) | not then empty
   else
     [$events[] | select($host == "" or .host == null or .host == $host)] as $es
-    | "since \($state.generatedAt[0:10]) \($state.generatedAt[11:16])" as $head
+    | "since \($state | ev_since)" as $head
     | if ($es | length) == 0 then "\($head): no change"
-      else
-        ([$es[] | .host | select(. != null) | clean | length] | max // 0) as $w
-        | "\($head):",
-          ($es[] | "  \(if .host == null then "" else (.host | clean) + " " * ($w - (.host | clean | length)) + "  " end)\(event_line)")
+      else "\($head):", ev_lines($es)
       end
   end;
+
+# What a channel receives: null when nothing got worse between $state and $new, else the payload of $detail
+# ("none": a count; "full": the repository, the events and their lines).
+def payload($state; $new; $detail):
+  (events($state; $new) | worse) as $w
+  | if ($w | length) == 0 then null
+    else
+      ($w | map(.host) | unique | length) as $n
+      | (if $n == 1 then "1 host" else "\($n) hosts" end) as $count
+      | if $detail == "full" then
+          ($state | state_ok) as $ok
+          | {source: "tabularium", detail: "full",
+             text: ((["tabularium: \($new.repository // "" | clean)" + (if $ok then ", since \($state | ev_since)" else "" end) + ":"]
+                     + [ev_lines($w)]) | join("\n")),
+             hosts: $n, repository: ($new.repository // "" | clean), generatedAt: $new.generatedAt,
+             since: (if $ok then $state.generatedAt else null end),
+             events: ($w | map(if .host == null then . else .host |= clean end))}
+        else
+          {source: "tabularium", detail: "none", text: "tabularium: news on \($count). Run: tabularium urgent", hosts: $n}
+        end
+    end;
 
 # Fields each type of channel may carry, besides the common ones.
 def notify_fields: {mail: ["to", "from"], webhook: ["url", "urlFile"], command: ["command"]};
