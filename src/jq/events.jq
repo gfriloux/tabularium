@@ -141,6 +141,10 @@ def since_lines($state; $events; $host):
       end
   end;
 
+# An event with every text field through `clean` (null stays null, absent stays absent).
+def ev_clean_fields:
+  reduce ("host", "why", "expired", "date", "action", "tier", "list") as $k (.; if .[$k] != null then .[$k] |= clean else . end);
+
 # What a channel receives: null when nothing got worse between $state and $new, else the payload of $detail
 # ("none": a count; "full": the repository, the events and their lines).
 def payload($state; $new; $detail):
@@ -156,7 +160,7 @@ def payload($state; $new; $detail):
                      + [ev_lines($w)]) | join("\n")),
              hosts: $n, repository: ($new.repository // "" | clean), generatedAt: $new.generatedAt,
              since: (if $ok then $state.generatedAt else null end),
-             events: ($w | map(if .host == null then . else .host |= clean end))}
+             events: ($w | map(ev_clean_fields))}
         else
           {source: "tabularium", detail: "none", text: "tabularium: news on \($count). Run: tabularium urgent", hosts: $n}
         end

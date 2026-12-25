@@ -315,6 +315,13 @@ in {
       and ([since_lines($s; $e; "beta")] == ["since 2026-12-20 16:33:", "  beta  ? unknown    stale", "  ? unknown    no KEV catalogue"])
       and ([since_lines($s; []; "")] == ["since 2026-12-20 16:33: no change"])
       and ([since_lines(null; $e; "")] == [])'';
+  payload_clean =
+    check "events-payload-clean" {
+      a = one [(ent "CVE-2026-1" "p" {action = "up\ndate";})] [];
+    } ''
+      payload(null; .a | .hosts |= with_entries(.key |= "sk\ni"); "full") as $p
+      | $p.events[0].action == "up?date" and $p.events[0].host == "sk?i" and ($p.text | test("sk\ni") | not)
+      and ($p.events[0] | has("expired") | not) and (payload(null; .a; "none") | keys == ["detail", "hosts", "source", "text"])'';
   host_unknown = check "host-unknown" {
     h = [(host {coverage = "stale";}) (host {unknown = ["deploy"];}) (host {exceptions = {unreadable = true;};}) (host {}) (host {} // {coverage = null;})];
   } ''.h | map(host_unknown) == ["stale", "comparison unknown", "exceptions unreadable", null, "unknown"]'';

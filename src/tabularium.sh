@@ -1064,6 +1064,8 @@ urgent() {
   for arg in "$@"; do
     if [ "$arg" = --notify ]; then
       notify=true
+    elif [[ $arg == -* ]]; then
+      usage
     elif [ -z "$host" ]; then
       host=$arg
     else
@@ -1366,16 +1368,23 @@ notify_channels() {
   dir=$(notify_dir)
   while IFS= read -r channel; do
     printf '%s' "$channel" >"$work/channel.json"
-    name=$(jq -r '.name' "$work/channel.json")
-    detail=$(jq -r '.detail' "$work/channel.json")
     state=$work/channel-state.json
-    if [ -f "$dir/$name.json" ] && jq -c . "$dir/$name.json" >"$state" 2>/dev/null; then :; else echo null >"$state"; fi
-    jq -c -L "$TABULARIUM_JQ" --arg detail "$detail" --slurpfile state "$state" '
-      include "urgency"; include "events";
-      payload($state[0]; .; $detail)' "$work/predicate.json" >"$work/payload.json"
     why=""
-    if [ "$(cat "$work/payload.json")" != null ]; then
-      notify_deliver "$work/channel.json" "$work/payload.json" || why=$NOTIFY_WHY
+    name=$(jq -r '.name' "$work/channel.json") || { name="?"; why="channel unreadable"; }
+    if [ -z "$why" ]; then
+      detail=$(jq -r '.detail' "$work/channel.json") || why="channel unreadable"
+    fi
+    if [ -z "$why" ]; then
+      if [ -f "$dir/$name.json" ] && jq -c . "$dir/$name.json" >"$state" 2>/dev/null; then :; else echo null >"$state"; fi
+      # an error here is a failed delivery: nothing is sent, the state stays
+      if ! jq -c -L "$TABULARIUM_JQ" --arg detail "$detail" --slurpfile state "$state" '
+        include "urgency"; include "events";
+        payload($state[0]; .; $detail)' "$work/predicate.json" >"$work/payload.json" ||
+        ! jq -e 'type == "object" or . == null' "$work/payload.json" >/dev/null 2>&1; then
+        why="payload not computed"
+      elif [ "$(cat "$work/payload.json")" != null ]; then
+        notify_deliver "$work/channel.json" "$work/payload.json" || why=$NOTIFY_WHY
+      fi
     fi
     if [ -n "$why" ]; then
       echo "tabularium: notify $name failed ($why)" >&2

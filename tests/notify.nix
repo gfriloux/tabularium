@@ -479,4 +479,27 @@ in {
     TABULARIUM_NOW=20261109T120100Z run urgent --notify
     jq -e '.events[0].id == "CVE-2026-1"' $TMPDIR/webhook.body
   '';
+
+  notify_urgent_option = mkUrgentNotify "notify-urgent-option" ''
+    severe_scan 0
+    team
+    for args in "--notfy" "skitarii --bogus" "--bogus skitarii" "-x"; do
+      run urgent $args
+      [ $rc = 64 ]
+    done
+    nothing_sent
+  '';
+
+  # The state cannot be written: a failed delivery for the channel, reported, exit 10 stays.
+  notify_urgent_state_unwritable = mkUrgentNotify "notify-urgent-state-unwritable" ''
+    severe_scan 0
+    team
+    mkdir -p $st/notify
+    chmod 555 $st/notify
+    run urgent --notify
+    chmod 755 $st/notify
+    [ $rc = 10 ]
+    grep -Fxq 'tabularium: notify team failed (seen state not written)' stderr
+    if [ -e $st/notify/team.json ]; then exit 1; fi
+  '';
 }
