@@ -253,8 +253,18 @@
     esac
     echo "''${url#https://api.github.com/}" >>"$TMPDIR/gh.log"
     f=''${FAKE_GH:-}/''${url#https://api.github.com/}
-    [ -n "''${FAKE_GH:-}" ] && [ -f "$f" ] || exit 22
-    cat "$f"
+    # Offline: no answer at all.
+    [ -n "''${FAKE_GH:-}" ] || exit 7
+    # As curl -w '\n%{http_code}\t%{redirect_url}': the body, then the status and where a redirect leads.
+    # <path>.redirect holds the Location of a 301; no file: 404.
+    if [ -f "$f.redirect" ]; then
+      printf 'moved\n301\t%s' "$(cat "$f.redirect")"
+    elif [ -f "$f" ]; then
+      cat "$f"
+      printf '\n200\t'
+    else
+      printf 'not found\n404\t'
+    fi
   '';
   # sendmail -t: writes its arguments and stdin to $TMPDIR/sendmail.log; exits 75 when $TMPDIR/sendmail.fail exists.
   # Not a runtime input of the script: the real one is looked up on the caller's PATH.

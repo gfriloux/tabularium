@@ -194,7 +194,25 @@ gh_api() {
   local headers='Accept: application/vnd.github+json'
   # Headers on stdin keep the token out of the process list.
   [ -z "${GITHUB_TOKEN:-}" ] || headers+=$'\n'"Authorization: Bearer $GITHUB_TOKEN"
-  printf '%s\n' "$headers" | curl -fsS --max-time 30 -H @- "https://api.github.com/$1"
+  # A renamed repository answers 301: followed once, by hand, and only to api.github.com
+  # (curl -L would follow anywhere). The status and the redirect come after the body.
+  local url="https://api.github.com/$1" answer meta hop
+  for hop in 1 2; do
+    answer=$(printf '%s\n' "$headers" | curl -sS --max-time 30 -H @- -w '\n%{http_code}\t%{redirect_url}' "$url") || return 1
+    meta=${answer##*$'\n'}
+    case ${meta%%$'\t'*} in
+      200)
+        printf '%s\n' "${answer%$'\n'*}"
+        return 0
+        ;;
+      301 | 302 | 307 | 308)
+        url=${meta#*$'\t'}
+        [[ $hop = 1 && $url == https://api.github.com/* ]] || return 1
+        ;;
+      *) return 1 ;;
+    esac
+  done
+  return 1
 }
 
 # Lag of <to> behind <from>: commits from the API, else status from the dates alone.

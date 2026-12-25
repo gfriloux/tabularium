@@ -164,6 +164,33 @@ in {
     grep -qx 'build beta=github:o/beta/${B}' <(sort -u $TMPDIR/nix-overrides.log | grep '^build')
   '';
 
+  # A repository renamed upstream: the API answers 301 to another api.github.com path, followed once.
+  cve_update_input_redirect = mkCve "cve-update-input-redirect" ''
+    ${inputsLock ""}
+    head_of o beta HEAD ${A}
+    upstream ${A}
+    mkdir -p $FAKE_GH/repositories/42/commits $FAKE_GH/repos/o/alpha/commits
+    printf '{"sha":"%s"}' ${B} >$FAKE_GH/repositories/42/commits/stable
+    echo https://api.github.com/repositories/42/commits/stable >$FAKE_GH/repos/o/alpha/commits/stable.redirect
+    tabularium cve clochette >stdout
+    grep -qx 'repositories/42/commits/stable' $TMPDIR/gh.log
+    jq -e '.predicate.states.update.inputs | map(select(.name == "alpha") | [.to, .status]) == [["${B}", "moved"]]' $export_file
+    grep -qx 'build alpha=github:o/alpha/${B}' <(sort -u $TMPDIR/nix-overrides.log | grep '^build')
+  '';
+
+  # A redirect that leaves api.github.com is not followed: nothing is asked of another host.
+  cve_update_input_redirect_elsewhere = mkCve "cve-update-input-redirect-elsewhere" ''
+    ${inputsLock ""}
+    head_of o beta HEAD ${B}
+    upstream ${A}
+    mkdir -p $FAKE_GH/repos/o/alpha/commits
+    echo https://example.org/repos/o/alpha/commits/stable >$FAKE_GH/repos/o/alpha/commits/stable.redirect
+    tabularium cve clochette >stdout 2>err
+    absent 'example.org' $TMPDIR/gh.log
+    absent 'URL in argv' err
+    jq -e '.predicate.states.update.inputs | map(select(.name == "alpha") | [.to, .status]) == [[null, "unavailable"]]' $export_file
+  '';
+
   cve_update_no_nixpkgs = mkCve "cve-update-no-nixpkgs" ''
     ${inputsLock "jq 'del(.nodes.nixpkgs) | del(.nodes.root.inputs.nixpkgs) | del(.nodes.root.inputs.echo)' flake.lock >flake.lock.new && mv flake.lock.new flake.lock"}
     head_of o alpha stable ${B}
