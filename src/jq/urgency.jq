@@ -244,14 +244,19 @@ def urgency($kev; $now; $repo; $vex):
                                    | .key as $h | .value |= host_urgency(.; $set; $now; $h; $vex)))};
 def urgency($kev; $now; $repo): urgency($kev; $now; $repo; {});
 
+# Why one host of the predicate is unknown (coverage, an unknown comparison, unreadable exceptions), else null.
+def host_unknown:
+  if .coverage != "covered" then (.coverage // "unknown")
+  elif (.unknown | length) > 0 then "comparison unknown"
+  elif (.exceptions | type) == "object" and .exceptions.unreadable == true then "exceptions unreadable"
+  else null end;
+
 # Exit class of the predicate: 10 urgent, 11 something unknown (exceptions unreadable included), else 0.
 # $host "" looks at the fleet.
 def exit_class($host):
   [.hosts | to_entries[] | select($host == "" or .key == $host) | .value] as $hs
   | if any($hs[]; (.urgent // []) | length > 0) then 10
-    elif .rule.kev == null
-         or any($hs[]; .coverage != "covered" or (.unknown | length) > 0
-                       or ((.exceptions | type) == "object" and .exceptions.unreadable == true)) then 11
+    elif .rule.kev == null or any($hs[]; host_unknown != null) then 11
     else 0 end;
 
 # Cells of the fleet table, shared by the report, status and the site.

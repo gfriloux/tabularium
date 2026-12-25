@@ -9,10 +9,11 @@ usage: tabularium record <host> [--allow-dirty] [--no-sbom] -- <command...>
        tabularium sbom <host> [--build]
        tabularium cve <host> [--no-build] [--osv] [--no-images]
        tabularium status [<host>]
-       tabularium urgent [<host>]
+       tabularium urgent [<host>] [--notify]
        tabularium except <host> <CVE> [--container <name>]... [--package <name>] --not-affected <justification> [--reason <text>]
        tabularium except <host> <CVE> [--container <name>]... [--package <name>] --later <YYYY-MM-DD> --reason <text>
        tabularium except <host> --list
+       tabularium notify --test [<name>]
        tabularium web [--out <dir>]
 USAGE
   exit 64
@@ -1033,13 +1034,51 @@ kev_catalogue() {
   fi
 }
 
+# Where the seen states of the readers live (the terminal's is .terminal.json).
+notify_dir() {
+  printf '%s/notify' "$(store)"
+}
+
+# Prints what changed since the terminal's last run (events of $work/predicate.json against its seen state), then
+# replaces the seen state: whole for the fleet, only the host's entry and `kev` with <host> (`seen_host`). A state
+# that is not JSON is as none. Never fails `urgent`.
+since_terminal() {
+  local work=$1 host=$2 export_name=$3 dir state
+  state=$work/state.json
+  dir=$(notify_dir)
+  if [ -f "$dir/.terminal.json" ] && jq -c . "$dir/.terminal.json" >"$state" 2>/dev/null; then :; else echo null >"$state"; fi
+  jq -r -L "$TABULARIUM_JQ" --arg host "$host" --slurpfile state "$state" '
+    include "urgency"; include "events";
+    since_lines($state[0]; events($state[0]; .); $host)' "$work/predicate.json" || true
+  if mkdir -p "$dir" &&
+    jq -c -L "$TABULARIUM_JQ" --arg export "$export_name" --arg host "$host" --slurpfile state "$state" '
+      include "urgency"; include "events";
+      if $host == "" then seen($state[0]; .; $export) else seen_host($state[0]; .; $export; $host) end' \
+      "$work/predicate.json" >"$work/state.new" &&
+    mv "$work/state.new" "$dir/.terminal.json.new.$$" && mv "$dir/.terminal.json.new.$$" "$dir/.terminal.json"; then :; else
+    echo "tabularium: seen state not written" >&2
+  fi
+}
+
 # Is an update urgent? The rule is src/jq/urgency.jq; the whole fleet is computed and exported.
 urgent() {
-  [ "$#" -le 1 ] || usage
-  local host="${1:-}" work ts file kev
+  local host="" notify=false failed rc work ts file kev arg
+  for arg in "$@"; do
+    if [ "$arg" = --notify ]; then
+      notify=true
+    elif [[ $arg == -* ]]; then
+      usage
+    elif [ -z "$host" ]; then
+      host=$arg
+    else
+      usage
+    fi
+  done
   cd "$(git rev-parse --show-toplevel)"
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
+  # the channels first: an invalid file stops everything before anything is written
+  if [ "$notify" = true ]; then notify_load "$work/channels.json"; fi
   status_input >"$work/input.json"
   if jq -e '[.hosts[] | select(.record != null)] | length == 0' "$work/input.json" >/dev/null; then
     echo "tabularium: nothing recorded yet" >&2
@@ -1068,8 +1107,13 @@ urgent() {
   jq -r -L "$TABULARIUM_JQ" 'include "text"; .hosts | to_entries[] | select(.value.exceptions.unreadable == true)
     | "tabularium: exceptions of \(.key | clean) unreadable"' "$work/predicate.json" >&2
   jq -r -L "$TABULARIUM_JQ" --arg host "$host" -f "$TABULARIUM_JQ/urgent-report.jq" "$work/predicate.json"
+  since_terminal "$work" "$host" "$(basename "$file")"
+  failed=false
+  if [ "$notify" = true ]; then notify_channels "$work" "$(basename "$file")" || failed=true; fi
   echo "export: $file"
-  exit "$(jq -r -L "$TABULARIUM_JQ" --arg host "$host" 'include "urgency"; exit_class($host)' "$work/predicate.json")"
+  rc=$(jq -r -L "$TABULARIUM_JQ" --arg host "$host" 'include "urgency"; exit_class($host)' "$work/predicate.json")
+  if [ "$rc" = 0 ] && [ "$failed" = true ]; then rc=12; fi
+  exit "$rc"
 }
 
 # Writes an OpenVEX statement of the owner for one CVE of a host (does not concern us, or seen later),
@@ -1223,6 +1267,192 @@ except() {
   fi
 }
 
+# The file that declares the notification channels (written by hand, never committed).
+notify_file() {
+  printf '%s' "${TABULARIUM_NOTIFY:-$(store)/notify.json}"
+}
+
+# notify_load <out file>: the validated channels (a JSON array) of notify.json, written to <out file>.
+# A file absent, not JSON or invalid: `tabularium: notify: <path>: <why>` and exit 1.
+notify_load() {
+  local out=$1 file why
+  file=$(notify_file)
+  if [ ! -f "$file" ]; then
+    echo "tabularium: notify: $file: no such file" >&2
+    exit 1
+  fi
+  if ! jq -c -s -L "$TABULARIUM_JQ" 'include "urgency"; include "events"; if length != 1 then {error: "not JSON"} else .[0] | notify_config end' "$file" >"$out.config" 2>/dev/null; then
+    echo "tabularium: notify: $file: not JSON" >&2
+    exit 1
+  fi
+  why=$(jq -r '.error // empty' "$out.config")
+  if [ -n "$why" ]; then
+    echo "tabularium: notify: $file: $why" >&2
+    exit 1
+  fi
+  jq -c '.channels' "$out.config" >"$out"
+}
+
+# notify_deliver <channel json file> <payload json file>: delivers the payload through the channel.
+# Returns 0, or 1 with the reason in NOTIFY_WHY (never the URL).
+notify_deliver() {
+  local channel=$1 payload=$2 type rc=0 url code
+  local url_re='^https?://[^[:cntrl:][:space:]"\]+$'
+  local -a argv
+  NOTIFY_WHY=""
+  if ! type=$(jq -r '.type' "$channel"); then
+    NOTIFY_WHY="channel unreadable"
+    return 1
+  fi
+  case "$type" in
+    mail)
+      if ! command -v sendmail >/dev/null 2>&1; then
+        NOTIFY_WHY="sendmail not found"
+        return 1
+      fi
+      if ! jq -rj --slurpfile p "$payload" '
+        "To: \(.to | join(", "))\n",
+        (if .from then "From: \(.from)\n" else empty end),
+        "Subject: \(if $p[0].test then "tabularium: test message" else "tabularium: news on \($p[0].hosts) host\(if $p[0].hosts == 1 then "" else "s" end)" end)\n",
+        "MIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\n\n",
+        $p[0].text, "\n"' "$channel" >"$channel.mail"; then
+        NOTIFY_WHY="message not built"
+        return 1
+      fi
+      sendmail -t -i <"$channel.mail" || rc=$?
+      if [ "$rc" -ne 0 ]; then
+        NOTIFY_WHY="exit $rc"
+        return 1
+      fi
+      ;;
+    webhook)
+      url=""
+      if jq -e 'has("url")' "$channel" >/dev/null; then
+        url=$(jq -r '.url' "$channel")
+      else
+        # first line of the file; a missing or empty file is a failed delivery
+        { IFS= read -r url <"$(jq -r '.urlFile' "$channel")"; } 2>/dev/null || true
+        url=${url%$'\r'}
+      fi
+      # The URL sits in a quoted config string: no quote, backslash, space or control character
+      if ! [[ $url =~ $url_re ]]; then
+        NOTIFY_WHY="url unreadable"
+        return 1
+      fi
+      # The URL goes to curl on stdin, never in its arguments (visible in `ps`); -q first: no ~/.curlrc;
+      # --globoff: braces and brackets of the URL are not patterns (two URLs posted)
+      code=$(printf 'url = "%s"\n' "$url" | curl -q --globoff -sS -o /dev/null -w '%{http_code}' --max-time 20 --max-redirs 0 \
+        -H 'Content-Type: application/json' --data-binary @"$payload" -K - 2>/dev/null) || rc=$?
+      if [ "$rc" -eq 28 ]; then
+        NOTIFY_WHY="timeout"
+        return 1
+      elif [ "$rc" -ne 0 ] || [ "$code" = 000 ] || [ -z "$code" ]; then
+        NOTIFY_WHY="no answer"
+        return 1
+      elif [[ ! $code =~ ^2[0-9][0-9]$ ]]; then
+        NOTIFY_WHY="HTTP $code"
+        return 1
+      fi
+      ;;
+    command)
+      mapfile -d '' -t argv < <(jq -j '.command[] | ., "\u0000"' "$channel")
+      # its stdout goes to stderr: the stdout of tabularium keeps its shape
+      timeout --kill-after=5 "${TABULARIUM_NOTIFY_TIMEOUT:-60}" "${argv[@]}" <"$payload" >&2 || rc=$?
+      if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+        NOTIFY_WHY="timeout"
+        return 1
+      elif [ "$rc" -ne 0 ]; then
+        NOTIFY_WHY="exit $rc"
+        return 1
+      fi
+      ;;
+    *)
+      NOTIFY_WHY="channel unreadable"
+      return 1
+      ;;
+  esac
+  return 0
+}
+
+# notify_channels <work dir> <export name>: for each channel of <work>/channels.json, in file order, delivers what got
+# worse since its seen state (events of <work>/predicate.json), then replaces the state. A failed delivery leaves the
+# state as it was and prints `tabularium: notify <name> failed (<why>)`. Returns 1 when one failed.
+notify_channels() {
+  local work=$1 export_name=$2 dir name detail state failed=false channel why
+  dir=$(notify_dir)
+  while IFS= read -r channel; do
+    state=$work/channel-state.json
+    why=""
+    if ! printf '%s' "$channel" >"$work/channel.json"; then
+      name="?"
+      why="channel unreadable"
+    elif ! name=$(jq -r '.name' "$work/channel.json"); then
+      name="?"
+      why="channel unreadable"
+    fi
+    if [ -z "$why" ]; then
+      detail=$(jq -r '.detail' "$work/channel.json") || why="channel unreadable"
+    fi
+    if [ -z "$why" ]; then
+      if [ -f "$dir/$name.json" ] && jq -c . "$dir/$name.json" >"$state" 2>/dev/null; then :; else echo null >"$state"; fi
+      # an error here is a failed delivery: nothing is sent, the state stays
+      if ! jq -c -L "$TABULARIUM_JQ" --arg detail "$detail" --slurpfile state "$state" '
+        include "urgency"; include "events";
+        payload($state[0]; .; $detail)' "$work/predicate.json" >"$work/payload.json" ||
+        ! jq -e 'type == "object" or . == null' "$work/payload.json" >/dev/null 2>&1; then
+        why="payload not computed"
+      elif [ "$(cat "$work/payload.json")" != null ]; then
+        notify_deliver "$work/channel.json" "$work/payload.json" || why=$NOTIFY_WHY
+      fi
+    fi
+    if [ -n "$why" ]; then
+      echo "tabularium: notify $name failed ($why)" >&2
+      failed=true
+    elif mkdir -p "$dir" &&
+      jq -c -L "$TABULARIUM_JQ" --arg export "$export_name" --slurpfile state "$state" '
+        include "urgency"; include "events";
+        seen($state[0]; .; $export)' "$work/predicate.json" >"$work/channel-state.new" &&
+      mv "$work/channel-state.new" "$dir/$name.json.new.$$" && mv "$dir/$name.json.new.$$" "$dir/$name.json"; then :; else
+      echo "tabularium: notify $name failed (seen state not written)" >&2
+      failed=true
+    fi
+  done < <(jq -c '.[]' "$work/channels.json")
+  [ "$failed" = false ]
+}
+
+# tabularium notify --test [<name>]: sends a test message to every channel, or to the one named.
+notify() {
+  [ "${1:-}" = --test ] && [ "$#" -le 2 ] || usage
+  local only="${2:-}" work failed=false name type width_name width_type channel
+  case "$only" in -*) usage ;; esac
+  cd "$(git rev-parse --show-toplevel)"
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  notify_load "$work/channels.json"
+  if [ -n "$only" ] && ! jq -e --arg n "$only" 'any(.[]; .name == $n)' "$work/channels.json" >/dev/null; then
+    echo "tabularium: notify: no channel named $only" >&2
+    exit 1
+  fi
+  jq -c --arg n "$only" 'map(select($n == "" or .name == $n))' "$work/channels.json" >"$work/selected.json"
+  jq -nc -L "$TABULARIUM_JQ" 'include "urgency"; include "events"; test_payload' >"$work/payload.json"
+  width_name=$(jq -r '[.[].name | length] | (max // 0)' "$work/selected.json")
+  width_type=$(jq -r '[.[].type | length] | (max // 0)' "$work/selected.json")
+  while IFS= read -r channel; do
+    name=$(jq -r '.name' <<<"$channel")
+    type=$(jq -r '.type' <<<"$channel")
+    NOTIFY_WHY="channel unreadable"
+    if printf '%s' "$channel" >"$work/channel.json" && notify_deliver "$work/channel.json" "$work/payload.json"; then
+      printf '%-*s  %-*s  delivered\n' "$width_name" "$name" "$width_type" "$type"
+    else
+      printf '%-*s  %-*s  failed (%s)\n' "$width_name" "$name" "$width_type" "$type" "$NOTIFY_WHY"
+      failed=true
+    fi
+  done < <(jq -c '.[]' "$work/selected.json")
+  # exit, not return: the EXIT trap still sees `work`
+  [ "$failed" = false ] || exit 12
+  exit 0
+}
+
 case "${1:-}" in
   last)
     shift
@@ -1255,6 +1485,10 @@ case "${1:-}" in
   except)
     shift
     except "$@"
+    ;;
+  notify)
+    shift
+    notify "$@"
     ;;
   web)
     shift

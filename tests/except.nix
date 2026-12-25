@@ -66,13 +66,16 @@ in {
     scanned
     TABULARIUM_NOW=20261109T120100Z run except skitarii CVE-2026-23 --container cache --later 2027-03-01 --reason r
     TABULARIUM_NOW=20261109T120200Z run urgent skitarii
-    grep -v '^export:' stdout >once
+    grep -Fxq 'since 2026-11-09 12:00: no change' stdout
+    grep -v '^\(export\|since\)' stdout >once
     TABULARIUM_NOW=20261109T120300Z run except skitarii CVE-2026-23 --container cache --later 2027-03-01 --reason r
     [ $rc = 0 ]
     jq -e '.version == 2 and (.statements | length) == 2 and .timestamp == "2026-11-09T12:01:00Z"
       and .last_updated == "2026-11-09T12:03:00Z" and .author == "test"' $D >/dev/null
     TABULARIUM_NOW=20261109T120400Z run urgent skitarii
-    grep -v '^export:' stdout >twice
+    # `urgent <host>` leaves generatedAt of the terminal's state as it was
+    grep -Fxq 'since 2026-11-09 12:00: no change' stdout
+    grep -v '^\(export\|since\)' stdout >twice
     diff once twice
   '';
 
