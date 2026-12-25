@@ -1,6 +1,6 @@
 # The `update` state with every input
 
-Status: approved by the owner (2026-12-25).
+Status: approved by the owner (2026-12-25), built; amended, see the last section.
 
 ## Intent
 
@@ -94,12 +94,13 @@ After the `main → update` block:
 
 ```text
 update: 12 inputs, 4 moved (alpha, beta, nixpkgs, web)
-update: not moved: gamma (upstream unavailable), delta (not github)
-update: all inputs failed (evaluation), nixpkgs only
+update: not moved: gamma (upstream unavailable), delta (kept), epsilon (not github)
+update: all inputs failed (build), nixpkgs only
 ```
 
-The second and third lines only when they have something to say. Names go
-through `clean`.
+No first line when no input is taken. The second line only when something is
+not moved, in this order: unavailable, kept, skipped, each in name order. The
+third only with a fallback. Names go through `clean`.
 
 ### Readers
 
@@ -138,3 +139,13 @@ there. An `update` action now means the owner's whole update, the docs say so.
 - The `update` toplevel differs from `main`'s more often: more local builds,
   a longer `cve` (or `skipped` under `--no-build`).
 - A fallback costs one more evaluation.
+
+## Amended while building
+
+| What changed | Why |
+|---|---|
+| `root_inputs` and its test came with the state (Task 2), not with `input_head` (Task 1) | Code with no consumer nor test is a review finding; Task 1 delivers `input_head`, the cache, the fake `curl` log, `head_of` |
+| Second `update:` line lists unavailable, then kept, then skipped, each in name order | The plan gave the first and last only |
+| An input without a ref, `nixpkgs` included, resolves through `commits/HEAD` | The spec wins over the former `no root nixpkgs input` on an empty branch |
+| Fallback line says `(build)`, not `(evaluation)` | The state's reason is `build failed`; an evaluation error surfaces there too |
+| No `update: 0 inputs, none moved` line when no input is taken; the `not moved` line stays when inputs were skipped | A state skipped for lack of inputs has nothing to count; pinned in a fix round of Task 2 |

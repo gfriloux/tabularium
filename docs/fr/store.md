@@ -23,6 +23,7 @@ set -x TABULARIUM_STORE ~/records
 | `.images/<hex>.<platform>.cdx.json` | `cve` | Inventaire d'une image de conteneur, par digest |
 | `.grype/` | `cve` | La base de grype, 4,3 Go sur disque |
 | `.kev/catalogue.json` | `urgent` | Catalogue CISA KEV, rafraîchi après 24 h |
+| `.heads.json` | `cve` | Têtes des inputs `github` racine (`owner/repo@ref`), réutilisées 1 h |
 | `.web/` | `web` | Le site statique |
 
 Les horodatages sont en UTC et se trient par nom : le fichier le plus récent
@@ -95,7 +96,7 @@ jq '.components | length' ~/.tabularium/nixos/sbom/skitarii/*.cdx.json
 | `deployments/` | L'historique des déploiements disparaît : rien d'autre ne le garde. À sauvegarder |
 | `vex/` | Les jugements du propriétaire disparaissent. À sauvegarder |
 | `sbom/`, `cve/`, `freshness/`, `urgency/` | Recalculés par leur commande ; les anciens exports sont perdus comme historique |
-| `.images/`, `.grype/`, `.kev/`, `.web/` | Caches : retéléchargés ou régénérés |
+| `.images/`, `.grype/`, `.kev/`, `.heads.json`, `.web/` | Caches : retéléchargés ou régénérés |
 
 ## Quoi supprimer
 
@@ -104,6 +105,7 @@ jq '.components | length' ~/.tabularium/nixos/sbom/skitarii/*.cdx.json
 | Recalculer un SBOM (après un changement de bombon) | `<repo>/sbom/<host>/<commit>.cdx.json` |
 | Rescanner une image depuis le registre | `.images/<hex>.<platform>.cdx.json` |
 | Forcer un téléchargement de KEV | `.kev/catalogue.json` |
+| Résoudre à nouveau les têtes des inputs avant l'heure | `.heads.json` |
 | Retirer une exception | sa déclaration dans `<repo>/vex/<host>.openvex.json` (aucune commande ne le fait) |
 | Libérer de la place | `.grype/`, retéléchargé au prochain `cve` |
 
@@ -114,6 +116,6 @@ jq '.components | length' ~/.tabularium/nixos/sbom/skitarii/*.cdx.json
 | Enregistrements, SBOM, exports, exceptions | Jamais |
 | Liste des composants d'un hôte | Seulement avec `cve --osv`, vers api.osv.dev |
 | Noms des images déclarées | Vers leurs registres, quand `cve` les télécharge |
-| Révisions de nixpkgs | Vers l'API GitHub (`freshness`, `cve`) |
+| Révisions de nixpkgs, noms des inputs `github` racine | Vers l'API GitHub (`freshness`, `cve`) |
 
 Quand le store est dans un dépôt, l'ajouter au `.gitignore`.

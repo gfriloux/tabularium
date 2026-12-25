@@ -127,12 +127,12 @@ Scans three states of the host and compares them:
 |---|---|
 | `deployed` | The toplevel of the newest record |
 | `main` | The host at `main` |
-| `update` | `main` with its root `nixpkgs` input at the head of its upstream branch |
+| `update` | `main` with every root `github` input at the head it follows (its branch, else the default branch) |
 
 | Comparison | Answers |
 |---|---|
 | `deployed → main` | What would a deploy fix? |
-| `main → update` | What would a nixpkgs update fix? |
+| `main → update` | What would an update of every input fix? |
 
 Each comparison prints the CVEs fixed (by tier), new and remaining, the kernel
 CVE counts apart, and the version bumps of important packages. `deployed → main`
@@ -151,6 +151,12 @@ adds an `images:` line. Then the exposure table of the deployed state and
 | `--osv` | Also queries OSV. Off by default: it sends the host's component list to api.osv.dev |
 | `--no-images` | No image is downloaded or scanned (`not scanned (skipped)`) |
 
+| Line | Meaning |
+|---|---|
+| `update: 12 inputs, 4 moved (alpha, beta, nixpkgs, web)` | Root `github` inputs taken, those that moved. Absent when none is taken |
+| `update: not moved: gamma (upstream unavailable), delta (kept), epsilon (not github)` | In this order, each by name. `kept`: moved upstream, left out by the fallback; `not github`: kept as locked |
+| `update: all inputs failed (build), nixpkgs only` | The build with every input failed: `update` is `main` with `nixpkgs` alone |
+
 | Marker | Meaning |
 |---|---|
 | `<state>: N derivations to build` | The state is not in the local store |
@@ -165,6 +171,11 @@ Important packages: `environment.systemPackages`, home-manager
 Exit 1 without a record, a `main` branch or a `flake.lock` on `main`. Exit 0
 whenever an export is written: a state may be `skipped` or `failed` inside it.
 When a scanner fails, the end of its log goes to stderr, never to the export.
+
+Heads of the inputs come from the GitHub API (`GITHUB_TOKEN` optional, needed
+for a private repository), cached one hour in `.heads.json`
+([store.md](store.md)). A head not resolved makes `main → update` `degraded`.
+The fallback needs more than one moved input, `nixpkgs` among them.
 
 Exposure: [exposure.md](exposure.md). Images, caches and measured times:
 [images.md](images.md).
@@ -295,7 +306,7 @@ The site shows vulnerability data: do not publish it.
 |---|---|
 | Deployed is not booted | After a `switch` the old kernel runs until reboot; tabularium cannot tell |
 | Store keyed by the checkout's directory name | Renaming the checkout, or a second clone under another name, starts an empty history |
-| `update` state | Moves the root `nixpkgs` input only, not the other inputs |
+| `update` state | Inputs that are not `github` stay as locked; a private repository needs `GITHUB_TOKEN`; builds more often than `main`'s state |
 | `freshness` | Root nixpkgs inputs only; `nixpkgs-unstable` and `-small` branches not handled |
 | Images built by Nix, private registries | Not scanned |
 | Changes made on a host outside the deploy command | Not seen |
