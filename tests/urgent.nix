@@ -980,8 +980,18 @@ in {
     TABULARIUM_NOW=20261109T120100Z run urgent skitarii
     grep -Eq '^  skitarii  \+ urgent     9\.8  CVE-2026-1  openssl  update$' stdout
     absent 'clochette  [+]' stdout
+    # only skitarii's entry moved: clochette, generatedAt and export stay
     jq -e '.hosts | has("skitarii") and has("clochette")' $st/notify/.terminal.json
-    jq -e '.hosts.clochette.urgent | length == 1' $st/notify/.terminal.json
+    jq -e '.hosts.skitarii.urgent | length == 1' $st/notify/.terminal.json
+    jq -e '.hosts.clochette.urgent == [] and .generatedAt == "2026-11-09T12:00:00Z" and .export == "20261109T120000Z.json"' \
+      $st/notify/.terminal.json
+    # the fleet then shows clochette's change, not skitarii's again
+    TABULARIUM_NOW=20261109T120200Z run urgent
+    grep -Fxq 'since 2026-11-09 12:00:' stdout
+    grep -Eq '^  clochette  \+ urgent     9\.1  CVE-2026-2  zlib  update$' stdout
+    absent 'skitarii  [+]' stdout
+    TABULARIUM_NOW=20261109T120300Z run urgent
+    grep -Fxq 'since 2026-11-09 12:02: no change' stdout
   '';
 
   urgent_since_bad_state = mkUrgent "urgent-since-bad-state" ''

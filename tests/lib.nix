@@ -200,6 +200,15 @@
       case "$a" in -K | --config) config=next ;; esac
     done
     if [ "$config" = - ]; then
+      # -q first (no ~/.curlrc) and --globoff (braces and brackets of a URL are not patterns), else a failure
+      globoff=false
+      for a in "$@"; do
+        if [ "$a" = --globoff ]; then globoff=true; fi
+      done
+      if [ "''${1:-}" != -q ] || [ "$globoff" != true ]; then
+        echo "fake curl: webhook without -q first or --globoff" >&2
+        exit 97
+      fi
       url=$(${pkgs.gnused}/bin/sed -n 's/^url = "\(.*\)"$/\1/p')
       is_webhook=true
     fi

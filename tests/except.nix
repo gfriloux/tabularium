@@ -73,7 +73,8 @@ in {
     jq -e '.version == 2 and (.statements | length) == 2 and .timestamp == "2026-11-09T12:01:00Z"
       and .last_updated == "2026-11-09T12:03:00Z" and .author == "test"' $D >/dev/null
     TABULARIUM_NOW=20261109T120400Z run urgent skitarii
-    grep -Fxq 'since 2026-11-09 12:02: no change' stdout
+    # `urgent <host>` leaves generatedAt of the terminal's state as it was
+    grep -Fxq 'since 2026-11-09 12:00: no change' stdout
     grep -v '^\(export\|since\)' stdout >twice
     diff once twice
   '';

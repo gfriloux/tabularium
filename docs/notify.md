@@ -21,6 +21,7 @@ state (what a reader has already been told). Rule: `src/jq/events.jq`.
 - Key of an entry: `[id, image, null]`, or `[id, null, package]` without image; the version is not part of it.
 - `list` of an event holds the predicate's names: `urgent`, `exploitedNoFix`, `severeNotExposed`, `severeNoImageFix`.
 - A host whose lists are not reliable (not `covered`, or no KEV catalogue) keeps its state's keys: nothing lost, nothing repeated when it is covered again.
+- A covered host with a comparison unknown (`unknown` not empty, e.g. `update` skipped by `cve --no-build`): new keys are announced and added, no `resolved`, no key leaves the state; the keys gone are resolved once the comparison is back.
 - An exception that expires on an `urgent` or `exploitedNoFix` entry is one event of that kind, with the date.
 
 ## Seen states
@@ -52,7 +53,8 @@ since 2026-12-20 16:33:
 ```
 
 - Header: `generatedAt` of the terminal's state, UTC, to the minute; `no change` when nothing moved.
-- `urgent <host>` shows that host's events and the one without host; the state is the fleet's, rewritten whole.
+- `urgent <host>` shows that host's events and the one without host; only that host's entry and `kev` of the state move (`generatedAt`, `export`, other hosts stay), so the next `urgent` still shows the other hosts' changes. No usable state: written whole.
+- State not written: `tabularium: seen state not written` on stderr, exit code unchanged.
 
 ## `notify.json`
 
@@ -87,9 +89,9 @@ the channel's seen state; none: nothing is sent.
 
 | Channel | Delivery | Success |
 |---|---|---|
-| `mail` | `sendmail -t -i` from the caller's `PATH`; UTF-8 plain text; subject `tabularium: news on N hosts` (`1 host` for one), never more | exit 0; `sendmail` absent: `failed (sendmail not found)` |
-| `webhook` | `curl` POST, `application/json`, 20 s, no redirect; the URL reaches curl on stdin (`-K -`), never its command line, never printed | 2xx; else `HTTP <code>`, `no answer`, `timeout` |
-| `command` | The payload on stdin, the caller's environment, 60 s | exit 0; else `exit <n>`, `timeout` |
+| `mail` | `sendmail -t -i` from the caller's `PATH`; UTF-8 plain text, 8 bit; subject `tabularium: news on N hosts` (`1 host` for one), `tabularium: test message` for `--test` | exit 0; else `exit <n>`, `sendmail not found`, `message not built` |
+| `webhook` | `curl -q --globoff` POST (no `~/.curlrc`, no URL pattern), `application/json`, 20 s, no redirect; the URL reaches curl on stdin (`-K -`), never its command line, never printed | 2xx; else `HTTP <code>`, `no answer`, `timeout` |
+| `command` | The payload on stdin, its stdout to tabularium's stderr, the caller's environment, 60 s | exit 0; else `exit <n>`, `timeout` |
 
 `detail`, payload of `webhook` (body) and `command` (stdin):
 
@@ -130,5 +132,8 @@ next `--notify` sends everything since.
 
 - One path repeats a message: the delivery was made and the channel's state could not be written afterwards. It is a failed delivery (`seen state not written`, exit 12), so the next `--notify` sends the same news again.
 - An error while computing a channel's message (`payload not computed`, `channel unreadable`) is a failed delivery for that channel: nothing is sent, its state is untouched.
+- A `command` channel cannot use the terminal: its stdout goes to stderr, Ctrl-C reaches it after at most the timeout.
+- Two concurrent `urgent --notify` runs can both deliver the same news.
+- Without a KEV catalogue, list news (`urgent`, `exploited`, `expired`, `resolved`) is held back until it returns.
 - `notify --test` has only run against fakes (`curl`, `sendmail`, a command) so far: a first real `tabularium notify --test` is the way to check a channel.
 - No scheduling, no retry inside a run, no chat-specific payload, no authentication header: `command` covers them.

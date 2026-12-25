@@ -1040,7 +1040,8 @@ notify_dir() {
 }
 
 # Prints what changed since the terminal's last run (events of $work/predicate.json against its seen state), then
-# replaces the seen state. A state that is not JSON is as none. Never fails `urgent`.
+# replaces the seen state: whole for the fleet, only the host's entry and `kev` with <host> (`seen_host`). A state
+# that is not JSON is as none. Never fails `urgent`.
 since_terminal() {
   local work=$1 host=$2 export_name=$3 dir state
   state=$work/state.json
@@ -1050,9 +1051,10 @@ since_terminal() {
     include "urgency"; include "events";
     since_lines($state[0]; events($state[0]; .); $host)' "$work/predicate.json" || true
   if mkdir -p "$dir" &&
-    jq -c -L "$TABULARIUM_JQ" --arg export "$export_name" --slurpfile state "$state" '
+    jq -c -L "$TABULARIUM_JQ" --arg export "$export_name" --arg host "$host" --slurpfile state "$state" '
       include "urgency"; include "events";
-      seen($state[0]; .; $export)' "$work/predicate.json" >"$work/state.new" &&
+      if $host == "" then seen($state[0]; .; $export) else seen_host($state[0]; .; $export; $host) end' \
+      "$work/predicate.json" >"$work/state.new" &&
     mv "$work/state.new" "$dir/.terminal.json.new.$$" && mv "$dir/.terminal.json.new.$$" "$dir/.terminal.json"; then :; else
     echo "tabularium: seen state not written" >&2
   fi
@@ -1298,19 +1300,25 @@ notify_deliver() {
   local url_re='^https?://[^[:cntrl:][:space:]"\]+$'
   local -a argv
   NOTIFY_WHY=""
-  type=$(jq -r '.type' "$channel")
+  if ! type=$(jq -r '.type' "$channel"); then
+    NOTIFY_WHY="channel unreadable"
+    return 1
+  fi
   case "$type" in
     mail)
       if ! command -v sendmail >/dev/null 2>&1; then
         NOTIFY_WHY="sendmail not found"
         return 1
       fi
-      jq -rj --slurpfile p "$payload" '
+      if ! jq -rj --slurpfile p "$payload" '
         "To: \(.to | join(", "))\n",
         (if .from then "From: \(.from)\n" else empty end),
         "Subject: \(if $p[0].test then "tabularium: test message" else "tabularium: news on \($p[0].hosts) host\(if $p[0].hosts == 1 then "" else "s" end)" end)\n",
-        "MIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\n\n",
-        $p[0].text, "\n"' "$channel" >"$channel.mail"
+        "MIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\n\n",
+        $p[0].text, "\n"' "$channel" >"$channel.mail"; then
+        NOTIFY_WHY="message not built"
+        return 1
+      fi
       sendmail -t -i <"$channel.mail" || rc=$?
       if [ "$rc" -ne 0 ]; then
         NOTIFY_WHY="exit $rc"
@@ -1331,8 +1339,9 @@ notify_deliver() {
         NOTIFY_WHY="url unreadable"
         return 1
       fi
-      # The URL goes to curl on stdin, never in its arguments (visible in `ps`)
-      code=$(printf 'url = "%s"\n' "$url" | curl -sS -o /dev/null -w '%{http_code}' --max-time 20 --max-redirs 0 \
+      # The URL goes to curl on stdin, never in its arguments (visible in `ps`); -q first: no ~/.curlrc;
+      # --globoff: braces and brackets of the URL are not patterns (two URLs posted)
+      code=$(printf 'url = "%s"\n' "$url" | curl -q --globoff -sS -o /dev/null -w '%{http_code}' --max-time 20 --max-redirs 0 \
         -H 'Content-Type: application/json' --data-binary @"$payload" -K - 2>/dev/null) || rc=$?
       if [ "$rc" -eq 28 ]; then
         NOTIFY_WHY="timeout"
@@ -1347,7 +1356,8 @@ notify_deliver() {
       ;;
     command)
       mapfile -d '' -t argv < <(jq -j '.command[] | ., "\u0000"' "$channel")
-      timeout --kill-after=5 "${TABULARIUM_NOTIFY_TIMEOUT:-60}" "${argv[@]}" <"$payload" || rc=$?
+      # its stdout goes to stderr: the stdout of tabularium keeps its shape
+      timeout --kill-after=5 "${TABULARIUM_NOTIFY_TIMEOUT:-60}" "${argv[@]}" <"$payload" >&2 || rc=$?
       if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
         NOTIFY_WHY="timeout"
         return 1
@@ -1355,6 +1365,10 @@ notify_deliver() {
         NOTIFY_WHY="exit $rc"
         return 1
       fi
+      ;;
+    *)
+      NOTIFY_WHY="channel unreadable"
+      return 1
       ;;
   esac
   return 0
@@ -1367,10 +1381,15 @@ notify_channels() {
   local work=$1 export_name=$2 dir name detail state failed=false channel why
   dir=$(notify_dir)
   while IFS= read -r channel; do
-    printf '%s' "$channel" >"$work/channel.json"
     state=$work/channel-state.json
     why=""
-    name=$(jq -r '.name' "$work/channel.json") || { name="?"; why="channel unreadable"; }
+    if ! printf '%s' "$channel" >"$work/channel.json"; then
+      name="?"
+      why="channel unreadable"
+    elif ! name=$(jq -r '.name' "$work/channel.json"); then
+      name="?"
+      why="channel unreadable"
+    fi
     if [ -z "$why" ]; then
       detail=$(jq -r '.detail' "$work/channel.json") || why="channel unreadable"
     fi
@@ -1419,10 +1438,10 @@ notify() {
   width_name=$(jq -r '[.[].name | length] | (max // 0)' "$work/selected.json")
   width_type=$(jq -r '[.[].type | length] | (max // 0)' "$work/selected.json")
   while IFS= read -r channel; do
-    printf '%s' "$channel" >"$work/channel.json"
-    name=$(jq -r '.name' "$work/channel.json")
-    type=$(jq -r '.type' "$work/channel.json")
-    if notify_deliver "$work/channel.json" "$work/payload.json"; then
+    name=$(jq -r '.name' <<<"$channel")
+    type=$(jq -r '.type' <<<"$channel")
+    NOTIFY_WHY="channel unreadable"
+    if printf '%s' "$channel" >"$work/channel.json" && notify_deliver "$work/channel.json" "$work/payload.json"; then
       printf '%-*s  %-*s  delivered\n' "$width_name" "$name" "$width_type" "$type"
     else
       printf '%-*s  %-*s  failed (%s)\n' "$width_name" "$name" "$width_type" "$type" "$NOTIFY_WHY"

@@ -343,3 +343,7 @@ reopened with the owner when the service is designed, not here).
 | `urgent` arguments | An argument starting with `-` other than `--notify` is a usage error (64) | A mistyped flag would have been taken for a host |
 | Hand-edited state | A bad host entry is read as no state for that host | A state is a file of the store, readable and editable |
 | `host_unknown` | Gives `unknown` for a host without `coverage` | The test is shared by `exit_class` and the events; `coverage` absent must not read as covered |
+| Comparison unknown | A covered host with `unknown` not empty (KEV catalogue present): no `resolved`, no key leaves its state lists; new keys are announced and added (the state holds the union) | An entry missing because a comparison is unknown is not resolved: it was printed `- urgent`, forgotten, then announced again to every channel |
+| `urgent <host>` and the terminal | Only that host's entry and `kev` of the terminal's state are rewritten (`seen_host`); other hosts, `generatedAt` and `export` stay. No usable state: written whole. Channels always take the fleet | Rewriting the whole state while printing one host's events hid the other hosts' changes for good |
+| `command` stdout | Goes to tabularium's stderr | The stdout of `urgent` and `notify --test` keeps its shape |
+| curl of a webhook | `-q` first (no `~/.curlrc`) and `--globoff` | A URL holding `{a,b}` or `[1-2]` posted to two URLs (`HTTP 204204`); a `~/.curlrc` could add options |

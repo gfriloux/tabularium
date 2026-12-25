@@ -37,6 +37,9 @@ def ev_host_state($state; $name):
 
 def ev_reliable($kev): .coverage == "covered" and $kev;
 
+# A covered host with a comparison unknown: its lists may miss entries, so nothing is resolved and no key is dropped.
+def ev_partial: ((.unknown // []) | length) > 0;
+
 def ev_base($host; $kind):
   {host: $host, kind: $kind, id: (.id | clean), image: (.image | if . == null then null else clean end),
    packages: (.packages | map(clean)), severity: (.severity | if . == null then null else clean end)};
@@ -71,8 +74,9 @@ def ev_host($name; $state; $kev):
                 image: (.image | if . == null then null else clean end),
                 packages: (.packages | map(clean)), severity: (.severity | if . == null then null else clean end),
                 list: .list, date: .expired}]
-          + ev_resolved($name; "urgent"; $s.urgent; .urgent)
-          + ev_resolved($name; "exploitedNoFix"; $s.exploited; .exploitedNoFix))
+          + (if ev_partial then []
+             else ev_resolved($name; "urgent"; $s.urgent; .urgent)
+                  + ev_resolved($name; "exploitedNoFix"; $s.exploited; .exploitedNoFix) end))
        else [] end)
   | ev_sort;
 
@@ -84,12 +88,17 @@ def events($state; $new):
      then [{host: null, kind: "unknown", why: "no KEV catalogue"}] else [] end)
     + ([$new.hosts | keys[] as $n | $new.hosts[$n] | ev_host($n; $st; $kev)] | add // []);
 
-# One host of the next seen state: reliable lists are replaced by the new keys, the others carried over.
+# One host of the next seen state: reliable lists are replaced by the new keys (joined to the state's while a
+# comparison is unknown), the others carried over.
 def ev_seen_host($s; $kev):
   host_unknown as $why
   | if ev_reliable($kev) then
       {urgent: (.urgent | ev_keys), exploited: (.exploitedNoFix | ev_keys),
-       expired: ([ev_expired_all[].ekey] | unique), unknown: $why}
+       expired: ([ev_expired_all[].ekey] | unique), unknown: $why} as $n
+      | if ev_partial
+        then {urgent: ($s.urgent + $n.urgent | unique), exploited: ($s.exploited + $n.exploited | unique),
+              expired: ($s.expired + $n.expired | unique), unknown: $why}
+        else $n end
     else {urgent: $s.urgent, exploited: $s.exploited, expired: $s.expired, unknown: $why} end;
 
 # The next seen state, from the previous one, the new predicate and the export's file name.
@@ -98,6 +107,14 @@ def seen($state; $new; $export):
   | ($new.rule.kev != null) as $kev
   | {export: $export, generatedAt: $new.generatedAt, kev: $kev,
      hosts: ([$new.hosts | keys[] as $n | {key: $n, value: ($new.hosts[$n] | ev_seen_host(ev_host_state($st; $n); $kev))}] | from_entries)};
+
+# The next seen state after `urgent <host>`: only $host's entry and `kev` come from $new, the rest of a usable state
+# stays (its other hosts were not shown); without one, the whole state as `seen`.
+def seen_host($state; $new; $export; $host):
+  if ($state | state_ok) and ($new.hosts | has($host)) then
+    ($new.rule.kev != null) as $kev
+    | $state + {kev: $kev, hosts: ($state.hosts + {($host): ($new.hosts[$host] | ev_seen_host(ev_host_state($state; $host); $kev))})}
+  else seen($state; $new; $export) end;
 
 # Where an event happens: the container and its packages, or the packages alone.
 def ev_where: (.packages | join(", ")) as $p
@@ -127,7 +144,7 @@ def ev_lines($es):
   | $es[] | "  \(if .host == null then "" else (.host | clean) + " " * ($w - (.host | clean | length)) + "  " end)\(event_line)";
 
 # The date of a seen state as the terminal and the messages say it (UTC, to the minute).
-def ev_since: "\(.generatedAt[0:10]) \(.generatedAt[11:16])";
+def ev_since: (.generatedAt | clean) as $g | "\($g[0:10]) \($g[11:16])";
 
 # The lines `urgent` prints about changes: a header with the seen state's date, one line per event (of $host, or all
 # when it is empty; the event without host always), or nothing without a usable state.
@@ -159,7 +176,7 @@ def payload($state; $new; $detail):
              text: ((["tabularium: \($new.repository // "" | clean)" + (if $ok then ", since \($state | ev_since)" else "" end) + ":"]
                      + [ev_lines($w)]) | join("\n")),
              hosts: $n, repository: ($new.repository // "" | clean), generatedAt: $new.generatedAt,
-             since: (if $ok then $state.generatedAt else null end),
+             since: (if $ok then $state.generatedAt | clean else null end),
              events: ($w | map(ev_clean_fields))}
         else
           {source: "tabularium", detail: "none", text: "tabularium: news on \($count). Run: tabularium urgent", hosts: $n}

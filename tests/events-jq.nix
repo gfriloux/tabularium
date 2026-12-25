@@ -147,6 +147,47 @@ in {
       };
     } ''
       events(${seenA}; .b) | map(.kind) == ["unknown", "urgent"] and .[0].why == "comparison unknown"'';
+  # A comparison unknown resolves nothing and drops no key; new keys are still announced and kept.
+  covered_unknown_keeps = let
+    u11 = ent "CVE-2026-11" "openssl" {};
+    u12 = ent "CVE-2026-12" "zlib" {};
+    u13 = ent "CVE-2026-13" "curl" {};
+  in
+    check "events-covered-unknown-keeps" {
+      a = one [u11 u12] [x1];
+      b = pred true {
+        skitarii = host {
+          unknown = ["update"];
+          urgent = [u11 u13];
+        };
+      };
+      c = one [u11 u13] [x1];
+    } ''
+      ${seenA} as $sa | events($sa; .b) as $eb | seen($sa; .b; "b.json") as $sb
+      | events($sb; .c) as $ec | seen($sb; .c; "c.json") as $sc
+      | ($eb | map([.kind, .id // .why])) == [["unknown", "comparison unknown"], ["urgent", "CVE-2026-13"]]
+      and $sb.hosts.skitarii.urgent == [["CVE-2026-11", null, "openssl"], ["CVE-2026-12", null, "zlib"], ["CVE-2026-13", null, "curl"]]
+      and $sb.hosts.skitarii.exploited == [["CVE-2026-24", "web", null]]
+      and $sb.hosts.skitarii.unknown == "comparison unknown"
+      and ($ec | map([.kind, .list, .id])) == [["resolved", "urgent", "CVE-2026-12"]]
+      and $sc.hosts.skitarii.urgent == [["CVE-2026-11", null, "openssl"], ["CVE-2026-13", null, "curl"]]'';
+  # `urgent <host>`: only that host's entry and `kev` move; without a usable state, the whole one.
+  seen_one_host =
+    check "events-seen-one-host" {
+      a = pred true {
+        skitarii = host {urgent = [a1];};
+        cache = host {};
+      };
+      b = pred false {
+        skitarii = host {};
+        cache = host {urgent = [a2];};
+      };
+    } ''
+      ${seenA} as $sa | seen_host($sa; .b; "b.json"; "skitarii") as $s
+      | $s.hosts.cache == $sa.hosts.cache and $s.generatedAt == $sa.generatedAt and $s.export == "a.json" and $s.kev == false
+      and $s.hosts.skitarii == seen($sa; .b; "b.json").hosts.skitarii
+      and seen_host(null; .b; "b.json"; "skitarii") == seen(null; .b; "b.json")
+      and seen_host("x"; .b; "b.json"; "skitarii") == seen(null; .b; "b.json")'';
   no_kev =
     check "events-no-kev" {
       a = one [a1] [x1];
@@ -211,7 +252,7 @@ in {
       };
       f = pred true {
         a = host {
-          unknown = ["update"];
+          exceptions = {unreadable = true;};
           urgent = [a1];
           exploitedNoFix = [(img "CVE-2026-30" "libk" "cache" {})];
           severeNotExposed = [(ent "CVE-2026-31" "curl" {exceptionExpired = "2027-02-01";})];
@@ -315,6 +356,19 @@ in {
       and ([since_lines($s; $e; "beta")] == ["since 2026-12-20 16:33:", "  beta  ? unknown    stale", "  ? unknown    no KEV catalogue"])
       and ([since_lines($s; []; "")] == ["since 2026-12-20 16:33: no change"])
       and ([since_lines(null; $e; "")] == [])'';
+  # The date of a state is text from a file: through `clean` on the terminal and in the payload.
+  since_clean =
+    check "events-since-clean" {
+      state = {
+        generatedAt = builtins.fromJSON ''"2026-12\n20T16\u001b33:00Z"'';
+        hosts = {};
+      };
+      a = one [a1] [];
+    } ''
+      .state as $s
+      | [since_lines($s; []; "")] == ["since 2026-12?20 16?33: no change"]
+      and (payload($s; .a; "full") | .since == "2026-12?20T16?33:00Z"
+           and (.text | split("\n")[0]) == "tabularium: nixos, since 2026-12?20 16?33:")'';
   payload_clean =
     check "events-payload-clean" {
       a = one [(ent "CVE-2026-1" "p" {action = "up\ndate";})] [];

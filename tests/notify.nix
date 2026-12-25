@@ -132,6 +132,7 @@ in {
     grep -q '^Subject: tabularium: test message$' $TMPDIR/sendmail.log
     grep -q '^MIME-Version: 1.0$' $TMPDIR/sendmail.log
     grep -q '^Content-Type: text/plain; charset=UTF-8$' $TMPDIR/sendmail.log
+    grep -q '^Content-Transfer-Encoding: 8bit$' $TMPDIR/sendmail.log
     grep -q '^tabularium: test message$' $TMPDIR/sendmail.log
     [ "$(jq -c . $TMPDIR/webhook.body)" = "$testpayload" ]
     [ "$(jq -c . $TMPDIR/hook.in)" = "$testpayload" ]
@@ -245,6 +246,22 @@ in {
     TABULARIUM_NOTIFY_TIMEOUT=1 run notify --test
     [ $rc = 12 ]
     grep -Eq '^c +command +failed \(timeout\)$' stdout
+  '';
+
+  # A command's stdout goes to stderr: the stdout of tabularium keeps its shape.
+  notify_command_stdout = mkUrgentNotify "notify-command-stdout" ''
+    printf '#!${pkgs.runtimeShell}\necho hello\n' >$TMPDIR/hello.sh
+    chmod +x $TMPDIR/hello.sh
+    cfg '{"channels":[{"name":"c","type":"command","command":["'$TMPDIR'/hello.sh"]}]}'
+    run notify --test
+    [ $rc = 0 ]
+    absent hello stdout
+    grep -Fxq hello stderr
+    severe_scan 0
+    run urgent --notify
+    [ $rc = 10 ]
+    absent hello stdout
+    grep -Fxq hello stderr
   '';
 
   notify_one_fails = mkNotify "notify-one-fails" ''
