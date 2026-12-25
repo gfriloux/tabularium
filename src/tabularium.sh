@@ -234,20 +234,34 @@ nixpkgs_inputs() {
 }
 
 # Root inputs of flake.lock at <commit>, as {taken: [{name, owner, repo, ref, from}], skipped: [{name, reason}]},
-# both in name order: taken = a node of their own locked on github (ref: original.ref or ""), skipped = those of
-# another type; an input that follows another is in neither.
+# both in name order. taken = a node of their own that nix flake update moves along a branch of github.com: original
+# of type github, no rev, no other host, fields of the lock strings (ref: original.ref or ""). skipped, reason in
+# this order: "not github" (another type, an indirect input, a field that is not a string), "other host", "pinned"
+# (original.rev). An input that follows another is in neither; a lock that is unreadable gives neither.
 root_inputs() {
+  local none='{"taken":[],"skipped":[]}' out
   if ! git cat-file -e "$1:flake.lock" 2>/dev/null; then
-    echo '{"taken":[],"skipped":[]}'
+    echo "$none"
     return 0
   fi
-  git show "$1:flake.lock" | jq -c '
-    .nodes as $n
+  out=$(git show "$1:flake.lock" | jq -sc '
+    def str: . == null or type == "string";
+    def reason:
+      if (.node.original | type) != "object" or .node.original.type != "github" or .node.locked.type != "github"
+         or ([.node.locked.owner, .node.locked.repo, .node.locked.rev, .node.original.ref] | all(str) | not)
+      then "not github"
+      elif [.node.original.host, .node.locked.host] | any(. != null and . != "github.com") then "other host"
+      elif .node.original.rev != null then "pinned"
+      else null end;
+    if length != 1 then error("not one document") else .[0] end
+    | .nodes as $n
     | [$n[.root].inputs // {} | to_entries[] | select(.value | type == "string") | {name: .key, node: $n[.value]}]
-    | {taken: [.[] | select(.node.locked.type == "github")
+    | map(. + {reason: reason}) as $all
+    | {taken: [$all[] | select(.reason == null)
                | {name, owner: (.node.locked.owner // ""), repo: (.node.locked.repo // ""),
                   ref: (.node.original.ref // ""), from: (.node.locked.rev // "")}] | sort_by(.name),
-       skipped: [.[] | select(.node.locked.type != "github") | {name, reason: "not github"}] | sort_by(.name)}'
+       skipped: [$all[] | select(.reason != null) | {name, reason}] | sort_by(.name)}' 2>/dev/null) || out=$none
+  printf '%s\n' "$out"
 }
 
 # Head of <ref> (HEAD when empty) of github:<owner>/<repo>, 40 hex, through the API behind a one-hour cache
@@ -277,7 +291,7 @@ input_head() {
   [[ $sha =~ ^[0-9a-f]{40}$ ]] || return 1
   mkdir -p "$(dirname "$cache")"
   tmp=$(mktemp "$(dirname "$cache")/.heads.XXXXXX")
-  if { jq -ce 'if type == "object" then . else empty end' "$cache" 2>/dev/null || echo '{}'; } |
+  if { jq -sce 'if length == 1 and (.[0] | type) == "object" then .[0] else empty end' "$cache" 2>/dev/null || echo '{}'; } |
     jq -c --arg k "$key" --arg s "$sha" --argjson now "$now" '.[$k] = {sha: $s, at: $now}' >"$tmp"; then
     mv "$tmp" "$cache"
   else

@@ -39,8 +39,11 @@ builder's pick, approved with the design.
 ### Inputs taken
 
 Root inputs of `flake.lock` on `main` whose node is its own (the lock value is
-a string; an input that follows another is not a node of its own) and whose
-`locked.type` is `github`.
+a string; an input that follows another is not a node of its own), with
+`original.type` and `locked.type` `github`, no `original.rev`, no
+`original.host` or `locked.host` other than `github.com`, and string fields.
+The others are skipped, reason in this order: `not github` (another type, an
+indirect input, a field that is not a string), `other host`, `pinned`.
 
 | Field | Source |
 |---|---|
@@ -81,7 +84,7 @@ On `states.update`, next to what exists (predicate type stays `v0.1`):
 | Field | Content |
 |---|---|
 | `inputs` | `[{name, owner, repo, ref, from, to, status}]` in name order; `status`: `moved`, `current`, `unavailable` (head not resolved, `to` null), `kept` (moved upstream, left out by the fallback) |
-| `inputsSkipped` | `[{name, reason}]`: root inputs not taken (`not github`) |
+| `inputsSkipped` | `[{name, reason}]`: root inputs not taken (`not github`, `other host`, `pinned`) |
 | `fallback` | `"nixpkgs"` or null |
 | `nixpkgs` | `{branch, from, to}`, kept as today for older readers |
 
@@ -147,5 +150,6 @@ there. An `update` action now means the owner's whole update, the docs say so.
 | `root_inputs` and its test came with the state (Task 2), not with `input_head` (Task 1) | Code with no consumer nor test is a review finding; Task 1 delivers `input_head`, the cache, the fake `curl` log, `head_of` |
 | Second `update:` line lists unavailable, then kept, then skipped, each in name order | The plan gave the first and last only |
 | An input without a ref, `nixpkgs` included, resolves through `commits/HEAD` | The spec wins over the former `no root nixpkgs input` on an empty branch |
+| Inputs taken only when `original` is `github`, without `rev`, on github.com; an unreadable lock gives no input; a cache that is not one JSON object is rewritten | Found by the whole-branch review: `nix flake update` does not move a pinned input, an indirect input follows the registry, an enterprise repository name must never reach api.github.com |
 | Fallback line says `(build)`, not `(evaluation)` | The state's reason is `build failed`; an evaluation error surfaces there too |
 | No `update: 0 inputs, none moved` line when no input is taken; the `not moved` line stays when inputs were skipped | A state skipped for lack of inputs has nothing to count; pinned in a fix round of Task 2 |

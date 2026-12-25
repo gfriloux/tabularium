@@ -155,7 +155,7 @@ tableau d'exposition de l'état déployé et `export: <path>`.
 | Ligne | Sens |
 |---|---|
 | `update: 12 inputs, 4 moved (alpha, beta, nixpkgs, web)` | Inputs `github` racine pris, ceux qui ont bougé. Absente si aucun n'est pris |
-| `update: not moved: gamma (upstream unavailable), delta (kept), epsilon (not github)` | Dans cet ordre, chacun par nom. `kept` : a bougé en amont, écarté par le repli ; `not github` : gardé tel que verrouillé |
+| `update: not moved: gamma (upstream unavailable), delta (kept), epsilon (not github)` | Dans cet ordre, chacun par nom. `kept` : a bougé en amont, écarté par le repli ; `not github` (autre type, input indirect), `other host`, `pinned` (par rev) : gardé tel que verrouillé |
 | `update: all inputs failed (build), nixpkgs only` | La construction avec tous les inputs a échoué : `update` est `main` avec `nixpkgs` seul |
 
 | Marqueur | Sens |
@@ -176,7 +176,8 @@ jamais dans l'export.
 
 Les têtes des inputs viennent de l'API GitHub (`GITHUB_TOKEN` facultatif,
 nécessaire pour un dépôt privé), en cache une heure dans `.heads.json`
-([store.md](store.md)). Une tête non résolue rend `main → update` `degraded`.
+([store.md](store.md)). Une tête non résolue rend `main → update` `degraded` quand l'état est scanné ; si aucune tête n'est résolue l'état est `skipped (upstream unavailable)` et la comparaison est indisponible.
+`nix flake update` ne déplace pas un input épinglé par rev, un input indirect suit le registre, un input d'un autre hôte n'atteint jamais api.github.com : les trois sont ignorés.
 Le repli demande plus d'un input déplacé, `nixpkgs` parmi eux.
 
 Exposition : [exposure.md](exposure.md). Images, caches et temps mesurés :

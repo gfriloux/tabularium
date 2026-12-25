@@ -154,7 +154,7 @@ adds an `images:` line. Then the exposure table of the deployed state and
 | Line | Meaning |
 |---|---|
 | `update: 12 inputs, 4 moved (alpha, beta, nixpkgs, web)` | Root `github` inputs taken, those that moved. Absent when none is taken |
-| `update: not moved: gamma (upstream unavailable), delta (kept), epsilon (not github)` | In this order, each by name. `kept`: moved upstream, left out by the fallback; `not github`: kept as locked |
+| `update: not moved: gamma (upstream unavailable), delta (kept), epsilon (not github)` | In this order, each by name. `kept`: moved upstream, left out by the fallback; `not github` (another type, an indirect input), `other host`, `pinned` (by rev): kept as locked |
 | `update: all inputs failed (build), nixpkgs only` | The build with every input failed: `update` is `main` with `nixpkgs` alone |
 
 | Marker | Meaning |
@@ -174,7 +174,8 @@ When a scanner fails, the end of its log goes to stderr, never to the export.
 
 Heads of the inputs come from the GitHub API (`GITHUB_TOKEN` optional, needed
 for a private repository), cached one hour in `.heads.json`
-([store.md](store.md)). A head not resolved makes `main → update` `degraded`.
+([store.md](store.md)). A head not resolved makes `main → update` `degraded` when the state is scanned; when no head resolves the state is `skipped (upstream unavailable)` and the comparison is unavailable.
+`nix flake update` does not move an input pinned by rev, an indirect input follows the registry, an input of another host never reaches api.github.com: all three are skipped.
 The fallback needs more than one moved input, `nixpkgs` among them.
 
 Exposure: [exposure.md](exposure.md). Images, caches and measured times:
