@@ -47,3 +47,14 @@ def comparison_lines($states; $comparisons; $detail):
         (if .bumps == null then "bumps \($from) → \($to): unknown"
          elif .bumps == [] then "bumps \($from) → \($to): none"
          else "bumps \($from) → \($to):", (.bumps[] | "  \(.name | clean) \(.from | clean) → \(.to | clean)") end));
+
+# Input: the update state. What moved with it, then what could not (0 to 2 lines; none for an older export).
+def update_lines:
+  select((.inputs | type) == "array")
+  | (.inputs | length) as $n
+  | [.inputs[] | select(.status == "moved") | .name | clean] as $moved
+  | "update: \($n) input\(if $n == 1 then "" else "s" end), "
+    + (if $moved == [] then "none moved" else "\($moved | length) moved (\($moved | join(", ")))" end),
+    ([(.inputs[] | select(.status == "unavailable") | "\(.name | clean) (upstream unavailable)"),
+      ((.inputsSkipped // [])[] | "\(.name | clean) (\(.reason | clean))")]
+     | select(length > 0) | "update: not moved: \(join(", "))");

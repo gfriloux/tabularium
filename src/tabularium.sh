@@ -233,6 +233,23 @@ nixpkgs_inputs() {
     | [$k, $node.locked.rev, $node.locked.lastModified, $node.original.ref // ""] | @tsv'
 }
 
+# Root inputs of flake.lock at <commit>, as {taken: [{name, owner, repo, ref, from}], skipped: [{name, reason}]},
+# both in name order: taken = a node of their own locked on github (ref: original.ref or ""), skipped = those of
+# another type; an input that follows another is in neither.
+root_inputs() {
+  if ! git cat-file -e "$1:flake.lock" 2>/dev/null; then
+    echo '{"taken":[],"skipped":[]}'
+    return 0
+  fi
+  git show "$1:flake.lock" | jq -c '
+    .nodes as $n
+    | [$n[.root].inputs // {} | to_entries[] | select(.value | type == "string") | {name: .key, node: $n[.value]}]
+    | {taken: [.[] | select(.node.locked.type == "github")
+               | {name, owner: (.node.locked.owner // ""), repo: (.node.locked.repo // ""),
+                  ref: (.node.original.ref // ""), from: (.node.locked.rev // "")}] | sort_by(.name),
+       skipped: [.[] | select(.node.locked.type != "github") | {name, reason: "not github"}] | sort_by(.name)}'
+}
+
 # Head of <ref> (HEAD when empty) of github:<owner>/<repo>, 40 hex, through the API behind a one-hour cache
 # ($TABULARIUM_STORE/.heads.json, {"<owner>/<repo>@<ref>": {sha, at}}; unreadable: treated as empty).
 # Exit 1 when a name is not plain, or the head is unknown.
@@ -779,6 +796,7 @@ cve_summary() {
     include "text";
     .predicate
     | comparison_lines(.states; .comparisons; false),
+      (.states.update | update_lines),
       (("deployed", "main") as $s | (.states[$s].images // [])[]
         | select(.status == "not scanned")
         | "\($s): image \(.name | clean) not scanned (\(.reason | clean))"),
@@ -873,25 +891,41 @@ cve() {
   main_state=$(cve_state main "git+file://$PWD?rev=$main#$attr.config.system.build.toplevel" \
     "git+file://$PWD?rev=$main#$attr" "$no_build")
 
-  # main with its root nixpkgs input moved to the head of the branch it follows.
-  local update locked="" branch="" head="" nixpkgs
-  IFS=$'\t' read -r _ locked _ branch < <(nixpkgs_inputs "$main" | grep $'^nixpkgs\t') || true
-  nixpkgs=$(jq -nc --arg b "$branch" --arg f "$locked" '{branch: $b, from: $f, to: null}')
-  if [ -z "$locked" ] || [ -z "$branch" ]; then
-    update='{"status":"skipped","reason":"no root nixpkgs input"}'
-  elif ! head=$(input_head NixOS nixpkgs "$branch"); then
-    update=$(jq -c --argjson n "$nixpkgs" -n '{status: "skipped", reason: "upstream unavailable", nixpkgs: $n}')
+  # main with every root github input moved to the head it follows. The heads go to a file, one input per line.
+  local update roots overrides=() name owner repo ref from to
+  roots=$(root_inputs "$main")
+  : >"$work/inputs.ndjson"
+  while IFS=$'\x1f' read -r name owner repo ref from; do
+    [ -n "$name" ] || continue
+    to=$(input_head "$owner" "$repo" "$ref") || to=""
+    jq -nc --arg name "$name" --arg owner "$owner" --arg repo "$repo" --arg ref "$ref" --arg from "$from" --arg to "$to" \
+      '{name: $name, owner: $owner, repo: $repo, ref: $ref, from: $from, to: (if $to == "" then null else $to end)}
+       | .status = (if .to == null then "unavailable" elif .to == .from then "current" else "moved" end)' >>"$work/inputs.ndjson"
+  done < <(jq -r '.taken[] | [.name, .owner, .repo, .ref, .from] | join("\u001f")' <<<"$roots")
+  jq -sc --argjson roots "$roots" '{
+    inputs: .,
+    inputsSkipped: $roots.skipped,
+    nixpkgs: ((map(select(.name == "nixpkgs"))[0] // {ref: "", from: "", to: null}) | {branch: .ref, from: .from, to: .to})}' \
+    "$work/inputs.ndjson" >"$work/inputs.json"
+  while IFS=$'\t' read -r name owner repo to; do
+    overrides+=(--override-input "$name" "github:$owner/$repo/$to")
+  done < <(jq -r '.inputs[] | select(.status == "moved") | [.name, .owner, .repo, .to] | @tsv' "$work/inputs.json")
+  if [ "$(jq '.inputs | length' "$work/inputs.json")" -eq 0 ]; then
+    update='{"status":"skipped","reason":"no root input to update"}'
+  elif [ "$(jq '[.inputs[] | select(.status != "unavailable")] | length' "$work/inputs.json")" -eq 0 ]; then
+    update='{"status":"skipped","reason":"upstream unavailable"}'
+  elif [ "${#overrides[@]}" -eq 0 ]; then
+    # The same export as a scan of its own: the update state has no images.
+    update=$(jq -c 'if .status == "scanned" then .images = null | .imagesDb = null else . end' <<<"$main_state")
   else
-    nixpkgs=$(jq -c --arg h "$head" '.to = $h' <<<"$nixpkgs")
-    if [ "$head" = "$locked" ]; then
-      # The same export as a scan of its own: the update state has no images.
-      update=$(jq -c 'if .status == "scanned" then .images = null | .imagesDb = null else . end' <<<"$main_state")
-    else
-      update=$(cve_state update "git+file://$PWD?rev=$main#$attr.config.system.build.toplevel" \
-        "git+file://$PWD?rev=$main#$attr" "$no_build" --override-input nixpkgs "github:NixOS/nixpkgs/$head")
-    fi
-    update=$(jq -c --argjson n "$nixpkgs" '. + {nixpkgs: $n}' <<<"$update")
+    update=$(cve_state update "git+file://$PWD?rev=$main#$attr.config.system.build.toplevel" \
+      "git+file://$PWD?rev=$main#$attr" "$no_build" "${overrides[@]}")
   fi
+  update=$(jq -c --slurpfile i "$work/inputs.json" '
+    . + $i[0] + {fallback: null}
+    | if .status == "scanned"
+      then .warnings = ((.warnings // []) + [.inputs[] | select(.status == "unavailable") | "input \(.name): upstream unavailable"])
+      else . end' <<<"$update")
 
   # States can exceed what one command-line argument may hold: they go
   # through files (printf is a builtin, not subject to that limit).

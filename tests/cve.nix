@@ -89,7 +89,133 @@
     git commit -q --allow-empty -m next
     main_at "$(git rev-parse main)" ${M}
   '';
+  # Root inputs of the update tests: alpha (ref stable), beta (no ref), delta (type git), echo (follows
+  # nixpkgs), all locked at A; `extra` (shell) runs before the commit, then a deploy and a main after it.
+  inputsLock = extra: ''
+    lock_inputs alpha o alpha ${A} stable
+    lock_inputs beta o beta ${A}
+    lock_inputs delta o delta ${A} "" git
+    lock_follows echo nixpkgs
+    ${extra}
+    git add flake.lock && git commit -qm inputs
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    vulnx ${U}
+    echo /nix/store/${U} >$FAKE_NIX_TOPLEVELS/update
+  '';
 in {
+  cve_update_inputs = mkCve "cve-update-inputs" ''
+    ${inputsLock ""}
+    head_of o alpha stable ${B}
+    head_of o beta HEAD ${A}
+    upstream ${B}
+    tabularium cve clochette >stdout
+    grep -qx 'build alpha=github:o/alpha/${B} nixpkgs=github:NixOS/nixpkgs/${B}' <(sort -u $TMPDIR/nix-overrides.log | grep '^build')
+    absent 'beta=' $TMPDIR/nix-overrides.log
+    absent 'echo=' $TMPDIR/nix-overrides.log
+    absent 'delta=' $TMPDIR/nix-overrides.log
+    jq -e '.predicate.states.update
+      | (.inputs | map([.name, .status])) == [["alpha","moved"],["beta","current"],["nixpkgs","moved"]]
+        and (.inputs[0] == {name: "alpha", owner: "o", repo: "alpha", ref: "stable", from: "${A}", to: "${B}", status: "moved"})
+        and .inputsSkipped == [{name: "delta", reason: "not github"}]
+        and .fallback == null
+        and .nixpkgs == {branch: "nixos-unstable", from: "${A}", to: "${B}"}' $export_file
+    grep -qx 'update: 3 inputs, 2 moved (alpha, nixpkgs)' stdout
+    grep -qx 'update: not moved: delta (not github)' stdout
+    jq -e '.predicate.comparisons.update.status == "ok"' $export_file
+  '';
+
+  cve_update_input_unavailable = mkCve "cve-update-input-unavailable" ''
+    ${inputsLock ""}
+    head_of o alpha stable ${B}
+    upstream ${B}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update
+      | (.inputs | map([.name, .status, .to])) == [["alpha","moved","${B}"],["beta","unavailable",null],["nixpkgs","moved","${B}"]]
+        and (.warnings | index("input beta: upstream unavailable") != null)' $export_file
+    jq -e '.predicate.states.main.warnings | index("input beta: upstream unavailable") == null' $export_file
+    jq -e '.predicate.comparisons.update.status == "degraded"' $export_file
+    grep -qx 'update: 3 inputs, 2 moved (alpha, nixpkgs)' stdout
+    grep -qx 'update: not moved: beta (upstream unavailable), delta (not github)' stdout
+    absent 'beta=' $TMPDIR/nix-overrides.log
+  '';
+
+  cve_update_inputs_current = mkCve "cve-update-inputs-current" ''
+    ${inputsLock ""}
+    head_of o alpha stable ${A}
+    head_of o beta HEAD ${A}
+    upstream ${A}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update.toplevel == .predicate.states.main.toplevel' $export_file
+    if [ -e $TMPDIR/nix-overrides.log ]; then exit 1; fi
+    jq -e '.predicate.states.update.inputs | map(.status) == ["current","current","current"]' $export_file
+    grep -qx 'update: 3 inputs, none moved' stdout
+  '';
+
+  cve_update_no_ref = mkCve "cve-update-no-ref" ''
+    ${inputsLock ""}
+    head_of o alpha stable ${A}
+    head_of o beta HEAD ${B}
+    upstream ${A}
+    tabularium cve clochette >stdout
+    grep -q 'repos/o/beta/commits/HEAD' $TMPDIR/gh.log
+    jq -e '.predicate.states.update.inputs | map(select(.name == "beta")) == [{name: "beta", owner: "o", repo: "beta", ref: "", from: "${A}", to: "${B}", status: "moved"}]' $export_file
+    grep -qx 'build beta=github:o/beta/${B}' <(sort -u $TMPDIR/nix-overrides.log | grep '^build')
+  '';
+
+  cve_update_no_nixpkgs = mkCve "cve-update-no-nixpkgs" ''
+    ${inputsLock "jq 'del(.nodes.nixpkgs) | del(.nodes.root.inputs.nixpkgs) | del(.nodes.root.inputs.echo)' flake.lock >flake.lock.new && mv flake.lock.new flake.lock"}
+    head_of o alpha stable ${B}
+    head_of o beta HEAD ${A}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update | .status == "scanned" and .nixpkgs == {branch: "", from: "", to: null}
+      and (.inputs | map(.name)) == ["alpha","beta"]' $export_file
+    grep -qx 'update: 2 inputs, 1 moved (alpha)' stdout
+  '';
+
+  cve_update_no_input = mkCve "cve-update-no-input" ''
+    lock_inputs delta o delta ${A} "" git
+    jq 'del(.nodes.nixpkgs) | del(.nodes.root.inputs.nixpkgs)' flake.lock >flake.lock.new && mv flake.lock.new flake.lock
+    git add flake.lock && git commit -qm inputs
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update
+      | .status == "skipped" and .reason == "no root input to update" and .inputs == []
+        and .inputsSkipped == [{name: "delta", reason: "not github"}] and .fallback == null' $export_file
+    grep -qx 'update: not moved: delta (not github)' stdout
+  '';
+
+  cve_update_bad_lock_names = mkCve "cve-update-bad-lock-names" ''
+    lock_inputs alpha o "a b" ${A} stable
+    git add flake.lock && git commit -qm inputs
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    vulnx ${U}
+    echo /nix/store/${U} >$FAKE_NIX_TOPLEVELS/update
+    upstream ${B}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update.inputs | map([.name, .status, .to]) == [["alpha","unavailable",null],["nixpkgs","moved","${B}"]]' $export_file
+    absent 'a b' $TMPDIR/gh.log
+    absent 'a%20b' $TMPDIR/gh.log
+    grep -qx 'update: not moved: alpha (upstream unavailable)' stdout
+  '';
+
+  cve_update_no_build = mkCve "cve-update-no-build" ''
+    ${inputsLock ""}
+    head_of o alpha stable ${B}
+    head_of o beta HEAD ${A}
+    upstream ${A}
+    FAKE_NIX_TO_BUILD=3 tabularium cve clochette --no-build >stdout 2>/dev/null
+    jq -e '.predicate.states.update
+      | .status == "skipped" and (.inputs | map(.status)) == ["moved","current","current"] and .fallback == null
+        and .inputsSkipped == [{name: "delta", reason: "not github"}]' $export_file
+    grep -qx 'update: 3 inputs, 1 moved (alpha)' stdout
+  '';
+
   cve_heads_cache = mkCve "cve-heads-cache" ''
     ${deployedThenMain}
     upstream ${A}

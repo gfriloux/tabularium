@@ -12,6 +12,13 @@
   fakeNix = pkgs.writeShellScriptBin "nix" ''
     # The flake reference (first argument with a '#') and whether an input is overridden.
     ref="" override=false
+    # One line per call that overrides inputs: the subcommand, then each name=ref pair.
+    ovr="" prev="" prevprev=""
+    for a in "$@"; do
+      [ "$prevprev" != --override-input ] || ovr="$ovr $prev=$a"
+      prevprev=$prev prev=$a
+    done
+    [ -z "$ovr" ] || echo "$1$ovr" >>"$TMPDIR/nix-overrides.log"
     for a in "$@"; do
       case "$a" in
         --override-input) override=true ;;
@@ -297,6 +304,25 @@ in {
               locked: {type: "github", owner: "NixOS", repo: "nixpkgs", rev: $rev, lastModified: $lm},
               original: ({type: "github", owner: "nixos", repo: "nixpkgs"} + (if $ref == "" then {} else {ref: $ref} end))
             }' flake.lock >flake.lock.new
+        mv flake.lock.new flake.lock
+      }
+      # lock_inputs <name> <owner> <repo> <rev> [ref] [type]: root input of another repository in flake.lock
+      # (a type other than github is locked by url).
+      lock_inputs() {
+        [ -f flake.lock ] || echo '{"nodes":{"root":{"inputs":{}}},"root":"root","version":7}' >flake.lock
+        jq --arg n "$1" --arg o "$2" --arg r "$3" --arg rev "$4" --arg ref "''${5:-}" --arg t "''${6:-github}" '
+          .nodes.root.inputs[$n] = $n
+          | .nodes[$n] = {
+              locked: (if $t == "github" then {type: "github", owner: $o, repo: $r, rev: $rev, lastModified: 1000000}
+                       else {type: $t, url: "https://example.org/\($r).git", rev: $rev} end),
+              original: ((if $t == "github" then {type: "github", owner: $o, repo: $r} else {type: $t, url: "https://example.org/\($r).git"} end)
+                         + (if $ref == "" then {} else {ref: $ref} end))
+            }' flake.lock >flake.lock.new
+        mv flake.lock.new flake.lock
+      }
+      # lock_follows <name> <target>: root input that follows another (its lock value is a list).
+      lock_follows() {
+        jq --arg n "$1" --arg t "$2" '.nodes.root.inputs[$n] = [$t]' flake.lock >flake.lock.new
         mv flake.lock.new flake.lock
       }
       ${script}
