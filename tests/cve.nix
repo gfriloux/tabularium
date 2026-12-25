@@ -186,6 +186,7 @@ in {
       | .status == "skipped" and .reason == "no root input to update" and .inputs == []
         and .inputsSkipped == [{name: "delta", reason: "not github"}] and .fallback == null' $export_file
     grep -qx 'update: not moved: delta (not github)' stdout
+    absent '^update: 0 inputs' stdout
   '';
 
   cve_update_bad_lock_names = mkCve "cve-update-bad-lock-names" ''
@@ -202,6 +203,43 @@ in {
     absent 'a b' $TMPDIR/gh.log
     absent 'a%20b' $TMPDIR/gh.log
     grep -qx 'update: not moved: alpha (upstream unavailable)' stdout
+  '';
+
+  # A control character in a lock string: one input, unavailable, no request, no override.
+  cve_update_lock_newline = mkCve "cve-update-lock-newline" ''
+    lock_inputs alpha o alpha ${A} stable
+    jq '.nodes.alpha.locked.owner = "x\nfoo" | .nodes.alpha.locked.repo = "stable" | .nodes.alpha.original.ref = "main"' flake.lock >flake.lock.new && mv flake.lock.new flake.lock
+    lock_inputs beta o beta ${A}
+    jq '.nodes.root.inputs["be\nta"] = "beta" | del(.nodes.root.inputs.beta)' flake.lock >flake.lock.new && mv flake.lock.new flake.lock
+    git add flake.lock && git commit -qm inputs
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    vulnx ${U}
+    echo /nix/store/${U} >$FAKE_NIX_TOPLEVELS/update
+    upstream ${B}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update.inputs | map([.name, .status, .to]) == [["alpha","unavailable",null],["be\nta","unavailable",null],["nixpkgs","moved","${B}"]]' $export_file
+    absent 'repos/stable' $TMPDIR/gh.log
+    absent 'foo' $TMPDIR/gh.log
+    absent 'repos/o/beta' $TMPDIR/gh.log
+    grep -qx 'build nixpkgs=github:NixOS/nixpkgs/${B}' <(sort -u $TMPDIR/nix-overrides.log | grep '^build')
+    grep -qx 'update: not moved: alpha (upstream unavailable), be?ta (upstream unavailable)' stdout
+  '';
+
+  cve_update_slash_in_names = mkCve "cve-update-slash-in-names" ''
+    lock_inputs alpha "o/x" alpha ${A} stable
+    lock_inputs beta o "b/c" ${A}
+    git add flake.lock && git commit -qm inputs
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    upstream ${A}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update.inputs | map(select(.name != "nixpkgs") | .status) == ["unavailable","unavailable"]' $export_file
+    absent 'o/x' $TMPDIR/gh.log
+    absent 'b/c' $TMPDIR/gh.log
+    absent 'repos/o/b' $TMPDIR/gh.log
   '';
 
   cve_update_no_build = mkCve "cve-update-no-build" ''

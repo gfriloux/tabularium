@@ -891,25 +891,38 @@ cve() {
   main_state=$(cve_state main "git+file://$PWD?rev=$main#$attr.config.system.build.toplevel" \
     "git+file://$PWD?rev=$main#$attr" "$no_build")
 
-  # main with every root github input moved to the head it follows. The heads go to a file, one input per line.
-  local update roots overrides=() name owner repo ref from to
+  # main with every root github input moved to the head it follows. Lock strings never go through a line-based
+  # read: one input at a time, by index, each field decoded alone; a control character anywhere in an input
+  # makes it unavailable without a request.
+  local update roots overrides=() i name owner repo ref to ok
   roots=$(root_inputs "$main")
+  printf '%s\n' "$roots" >"$work/roots.json"
   : >"$work/inputs.ndjson"
-  while IFS=$'\x1f' read -r name owner repo ref from; do
-    [ -n "$name" ] || continue
-    to=$(input_head "$owner" "$repo" "$ref") || to=""
-    jq -nc --arg name "$name" --arg owner "$owner" --arg repo "$repo" --arg ref "$ref" --arg from "$from" --arg to "$to" \
-      '{name: $name, owner: $owner, repo: $repo, ref: $ref, from: $from, to: (if $to == "" then null else $to end)}
-       | .status = (if .to == null then "unavailable" elif .to == .from then "current" else "moved" end)' >>"$work/inputs.ndjson"
-  done < <(jq -r '.taken[] | [.name, .owner, .repo, .ref, .from] | join("\u001f")' <<<"$roots")
-  jq -sc --argjson roots "$roots" '{
+  for ((i = 0; i < $(jq '.taken | length' "$work/roots.json"); i++)); do
+    ok=$(jq -r --argjson i "$i" '.taken[$i] | [.name, .owner, .repo, .ref, .from] | all(test("[\u0000-\u001f\u007f-\u009f]") | not)' "$work/roots.json")
+    to=""
+    if [ "$ok" = true ]; then
+      owner=$(jq -r --argjson i "$i" '.taken[$i].owner' "$work/roots.json")
+      repo=$(jq -r --argjson i "$i" '.taken[$i].repo' "$work/roots.json")
+      ref=$(jq -r --argjson i "$i" '.taken[$i].ref' "$work/roots.json")
+      to=$(input_head "$owner" "$repo" "$ref") || to=""
+    fi
+    jq -c --argjson i "$i" --arg to "$to" '
+      .taken[$i] + {to: (if $to == "" then null else $to end)}
+      | .status = (if .to == null then "unavailable" elif .to == .from then "current" else "moved" end)' "$work/roots.json" >>"$work/inputs.ndjson"
+  done
+  jq -sc --slurpfile roots "$work/roots.json" '{
     inputs: .,
-    inputsSkipped: $roots.skipped,
+    inputsSkipped: $roots[0].skipped,
     nixpkgs: ((map(select(.name == "nixpkgs"))[0] // {ref: "", from: "", to: null}) | {branch: .ref, from: .from, to: .to})}' \
     "$work/inputs.ndjson" >"$work/inputs.json"
-  while IFS=$'\t' read -r name owner repo to; do
+  for i in $(jq -r '.inputs | to_entries[] | select(.value.status == "moved") | .key' "$work/inputs.json"); do
+    name=$(jq -r --argjson i "$i" '.inputs[$i].name' "$work/inputs.json")
+    owner=$(jq -r --argjson i "$i" '.inputs[$i].owner' "$work/inputs.json")
+    repo=$(jq -r --argjson i "$i" '.inputs[$i].repo' "$work/inputs.json")
+    to=$(jq -r --argjson i "$i" '.inputs[$i].to' "$work/inputs.json")
     overrides+=(--override-input "$name" "github:$owner/$repo/$to")
-  done < <(jq -r '.inputs[] | select(.status == "moved") | [.name, .owner, .repo, .to] | @tsv' "$work/inputs.json")
+  done
   if [ "$(jq '.inputs | length' "$work/inputs.json")" -eq 0 ]; then
     update='{"status":"skipped","reason":"no root input to update"}'
   elif [ "$(jq '[.inputs[] | select(.status != "unavailable")] | length' "$work/inputs.json")" -eq 0 ]; then
