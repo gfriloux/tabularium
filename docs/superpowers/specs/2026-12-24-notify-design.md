@@ -1,6 +1,6 @@
 # Changes and notifications — design
 
-Status: approved by the owner (2026-12-24), not built.
+Status: approved by the owner (2026-12-24), built; amended where the build taught something (last section).
 
 ## Intent
 
@@ -328,3 +328,18 @@ reopened with the owner when the service is designed, not here).
 - Layout of the shell functions, how the fakes record what they receive.
 - Exact wording of the `<why>` of an invalid `notify.json`.
 - Column widths of the `since` lines.
+
+## Amended while building
+
+| Point | What was built | Why |
+|---|---|---|
+| Webhook URL | Reaches curl through a config read on stdin (`-K -`), never its command line. A `url`, or the first line of a `urlFile`, with a double quote, a backslash, whitespace or a control character is refused (invalid file for `url`, `failed (url unreadable)` for `urlFile`) | The URL would show in the process list; it sits in a quoted config string |
+| `notify.json` | Must hold exactly one JSON document: an empty file or several documents are invalid | `jq -s` reads the file whole; anything else is ambiguous |
+| `command` | An element holding a control character is refused | Same care as mail addresses and URLs |
+| Mail | `sendmail -t -i`; subject `tabularium: news on 1 host` in the singular for one host | `-i` keeps a lone dot from ending the message |
+| `list` of an event | The predicate's names: `urgent`, `exploitedNoFix`, `severeNotExposed`, `severeNoImageFix` | One vocabulary with the export |
+| State not written | A channel's state that cannot be written after a delivery is a failed delivery (`seen state not written`): the one path where a message already sent is sent again | Never lose a change; a duplicate is the lesser harm |
+| Message not computed | An error while computing a channel's message is a failed delivery for that channel (`payload not computed`, `channel unreadable`): nothing is sent, its state is untouched | One broken channel must not stop the others, nor look like "nothing to send" |
+| `urgent` arguments | An argument starting with `-` other than `--notify` is a usage error (64) | A mistyped flag would have been taken for a host |
+| Hand-edited state | A bad host entry is read as no state for that host | A state is a file of the store, readable and editable |
+| `host_unknown` | Gives `unknown` for a host without `coverage` | The test is shared by `exit_class` and the events; `coverage` absent must not read as covered |

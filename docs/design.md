@@ -193,11 +193,21 @@ Each lot is usable on its own.
    Exceptions on one CVE **done** (2026-12-20): `tabularium except` writes OpenVEX
    (does not concern us, seen later with a review date), `urgent` applies them, see
    [spec](superpowers/specs/2026-12-20-exceptions-design.md) and [exceptions.md](exceptions.md).
+   Changes and notifications **done** (2026-12-24): `urgent` prints what changed since the run
+   before, `urgent --notify` sends the changes for the worse to channels (mail, webhook,
+   command), see [spec](superpowers/specs/2026-12-24-notify-design.md) and [notify.md](notify.md).
    Next: the `update` state with every input.
 
 ## Open questions (owner)
 
 None blocking. Default location of `.tabularium` is left to the builder.
+
+Stage of the project (owner, 2026-12-24): now, a command line run by hand that
+determines the CVEs, prints them and may alert (mail, webhook, command); later,
+a service that receives scan results, refreshes the CVEs from the inventories
+and alerts. The service reopens the anti-goal "a server, database or agent that
+becomes a mandatory point of passage": to settle with the owner when it is
+designed, not before.
 
 ## Left to the builder
 
