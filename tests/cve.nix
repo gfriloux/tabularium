@@ -242,6 +242,68 @@ in {
     absent 'repos/o/b' $TMPDIR/gh.log
   '';
 
+  # alpha and nixpkgs moved, a build overriding alpha fails: nixpkgs alone is built, alpha is kept.
+  cve_update_fallback = mkCve "cve-update-fallback" ''
+    ${inputsLock ""}
+    head_of o alpha stable ${B}
+    head_of o beta HEAD ${A}
+    upstream ${B}
+    FAKE_NIX_FAIL_INPUT=alpha tabularium cve clochette >stdout 2>err
+    jq -e '.predicate.states.update
+      | .status == "scanned" and .fallback == "nixpkgs"
+        and (.inputs | map([.name, .status, .to])) == [["alpha","kept","${B}"],["beta","current","${A}"],["nixpkgs","moved","${B}"]]
+        and (.warnings | index("every input: build failed, nixpkgs only") != null)' $export_file
+    jq -e '.predicate.comparisons.update.status == "degraded"' $export_file
+    sort -u $TMPDIR/nix-overrides.log | grep '^build' >builds
+    grep -qx 'build alpha=github:o/alpha/${B} nixpkgs=github:NixOS/nixpkgs/${B}' builds
+    grep -qx 'build nixpkgs=github:NixOS/nixpkgs/${B}' builds
+    grep -qx 'update: 3 inputs, 1 moved (nixpkgs)' stdout
+    grep -qx 'update: not moved: alpha (kept), delta (not github)' stdout
+    grep -qx 'update: all inputs failed (build), nixpkgs only' stdout
+  '';
+
+  # The fallback fails too: the failed state of that run is kept.
+  cve_update_fallback_none = mkCve "cve-update-fallback-none" ''
+    ${inputsLock ""}
+    head_of o alpha stable ${B}
+    head_of o beta HEAD ${A}
+    upstream ${B}
+    FAKE_NIX_FAIL_INPUT=nixpkgs tabularium cve clochette >stdout 2>err
+    jq -e '.predicate.states.update
+      | .status == "failed" and .reason == "build failed" and .fallback == "nixpkgs"
+        and (.inputs | map([.name, .status])) == [["alpha","kept"],["beta","current"],["nixpkgs","moved"]]
+        and (.warnings | index("every input: build failed, nixpkgs only") != null)' $export_file
+    jq -e '.predicate.comparisons.update == {status: "unavailable"}' $export_file
+    grep -qx 'update: all inputs failed (build), nixpkgs only' stdout
+  '';
+
+  # nixpkgs is the only input moved and its build fails: one attempt, no fallback.
+  cve_update_fail_nixpkgs_only = mkCve "cve-update-fail-nixpkgs-only" ''
+    ${inputsLock ""}
+    head_of o alpha stable ${A}
+    head_of o beta HEAD ${A}
+    upstream ${B}
+    FAKE_NIX_FAIL_INPUT=nixpkgs tabularium cve clochette >stdout 2>err
+    jq -e '.predicate.states.update
+      | .status == "failed" and .fallback == null and (.inputs | map(.status)) == ["current","current","moved"]' $export_file
+    [ "$(grep -c '^build' $TMPDIR/nix-overrides.log)" -eq 2 ]
+    absent 'all inputs failed' stdout
+  '';
+
+  # A vulnxscan failure is not a build failure: no second run.
+  cve_update_fail_scan_no_fallback = mkCve "cve-update-fail-scan-no-fallback" ''
+    ${inputsLock ""}
+    rm $FAKE_VULNX/${U}.csv
+    head_of o alpha stable ${B}
+    head_of o beta HEAD ${A}
+    upstream ${B}
+    tabularium cve clochette >stdout 2>err
+    jq -e '.predicate.states.update
+      | .status == "failed" and .fallback == null and (.inputs | map(.status)) == ["moved","current","moved"]' $export_file
+    [ "$(grep -c '^build' $TMPDIR/nix-overrides.log)" -eq 2 ]
+    absent 'all inputs failed' stdout
+  '';
+
   cve_update_no_build = mkCve "cve-update-no-build" ''
     ${inputsLock ""}
     head_of o alpha stable ${B}

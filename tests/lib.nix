@@ -131,6 +131,8 @@
           *)
             # nix build --no-link --print-out-paths <installable>: realises the toplevel.
             known_host
+            # FAKE_NIX_FAIL_INPUT=<name>: the build fails when that input is overridden.
+            case "$ovr " in *" ''${FAKE_NIX_FAIL_INPUT:-@}="*) echo "fake nix: build failed" >&2; exit 1 ;; esac
             echo "$(toplevel)" | tee -a "$TMPDIR/nix-realise.log"
             ;;
         esac

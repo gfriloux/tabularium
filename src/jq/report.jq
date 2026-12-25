@@ -56,5 +56,7 @@ def update_lines:
   | (select($n > 0) | "update: \($n) input\(if $n == 1 then "" else "s" end), "
       + (if $moved == [] then "none moved" else "\($moved | length) moved (\($moved | join(", ")))" end)),
     ([(.inputs[] | select(.status == "unavailable") | "\(.name | clean) (upstream unavailable)"),
+      (.inputs[] | select(.status == "kept") | "\(.name | clean) (kept)"),
       ((.inputsSkipped // [])[] | "\(.name | clean) (\(.reason | clean))")]
-     | select(length > 0) | "update: not moved: \(join(", "))");
+     | select(length > 0) | "update: not moved: \(join(", "))"),
+    (select(.fallback == "nixpkgs") | "update: all inputs failed (build), nixpkgs only");

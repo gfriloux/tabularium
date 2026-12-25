@@ -934,11 +934,26 @@ cve() {
     update=$(cve_state update "git+file://$PWD?rev=$main#$attr.config.system.build.toplevel" \
       "git+file://$PWD?rev=$main#$attr" "$no_build" "${overrides[@]}")
   fi
-  update=$(jq -c --slurpfile i "$work/inputs.json" '
-    . + $i[0] + {fallback: null}
+  # Every moved input failed to build: once more with nixpkgs alone, the other moved inputs kept.
+  local fallback=null
+  if [ "${#overrides[@]}" -gt 3 ] && [ "$(jq -r '.status + "/" + (.reason // "")' <<<"$update")" = "failed/build failed" ] &&
+    [ "$(jq '[.inputs[] | select(.name == "nixpkgs" and .status == "moved")] | length' "$work/inputs.json")" -eq 1 ]; then
+    fallback='"nixpkgs"'
+    i=$(jq -r '.inputs | to_entries[] | select(.value.name == "nixpkgs") | .key' "$work/inputs.json")
+    owner=$(jq -r --argjson i "$i" '.inputs[$i].owner' "$work/inputs.json")
+    repo=$(jq -r --argjson i "$i" '.inputs[$i].repo' "$work/inputs.json")
+    to=$(jq -r --argjson i "$i" '.inputs[$i].to' "$work/inputs.json")
+    jq -c '.inputs |= map(if .status == "moved" and .name != "nixpkgs" then .status = "kept" else . end)' "$work/inputs.json" >"$work/inputs.kept.json"
+    mv "$work/inputs.kept.json" "$work/inputs.json"
+    update=$(cve_state update "git+file://$PWD?rev=$main#$attr.config.system.build.toplevel" \
+      "git+file://$PWD?rev=$main#$attr" "$no_build" --override-input nixpkgs "github:$owner/$repo/$to")
+  fi
+  update=$(jq -c --slurpfile i "$work/inputs.json" --argjson fb "$fallback" '
+    . + $i[0] + {fallback: $fb}
     | if .status == "scanned"
       then .warnings = ((.warnings // []) + [.inputs[] | select(.status == "unavailable") | "input \(.name): upstream unavailable"])
-      else . end' <<<"$update")
+      else . end
+    | if $fb != null then .warnings = ((.warnings // []) + ["every input: build failed, nixpkgs only"]) else . end' <<<"$update")
 
   # States can exceed what one command-line argument may hold: they go
   # through files (printf is a builtin, not subject to that limit).
