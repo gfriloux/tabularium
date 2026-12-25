@@ -242,6 +242,7 @@
         exit 0
         ;;
     esac
+    echo "''${url#https://api.github.com/}" >>"$TMPDIR/gh.log"
     f=''${FAKE_GH:-}/''${url#https://api.github.com/}
     [ -n "''${FAKE_GH:-}" ] && [ -f "$f" ] || exit 22
     cat "$f"

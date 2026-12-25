@@ -233,6 +233,42 @@ nixpkgs_inputs() {
     | [$k, $node.locked.rev, $node.locked.lastModified, $node.original.ref // ""] | @tsv'
 }
 
+# Head of <ref> (HEAD when empty) of github:<owner>/<repo>, 40 hex, through the API behind a one-hour cache
+# ($TABULARIUM_STORE/.heads.json, {"<owner>/<repo>@<ref>": {sha, at}}; unreadable: treated as empty).
+# Exit 1 when a name is not plain, or the head is unknown.
+input_head() {
+  local owner=$1 repo=$2 ref=${3:-} key cache now stamp sha json tmp
+  [[ $owner =~ ^[A-Za-z0-9._-]+$ && $repo =~ ^[A-Za-z0-9._-]+$ && $ref =~ ^[A-Za-z0-9._/-]*$ ]] || return 1
+  case "$owner$repo$ref" in *..*) return 1 ;; esac
+  key="$owner/$repo@$ref"
+  cache="${TABULARIUM_STORE:-$HOME/.tabularium}/.heads.json"
+  stamp=${TABULARIUM_NOW:-}
+  if [ -n "$stamp" ]; then
+    now=$(date -u -d "${stamp:0:4}-${stamp:4:2}-${stamp:6:2} ${stamp:9:2}:${stamp:11:2}:${stamp:13:2}" +%s) || return 1
+  else
+    now=$(date -u +%s)
+  fi
+  if [ -f "$cache" ] &&
+    sha=$(jq -er --arg k "$key" --argjson now "$now" '
+      .[$k] | select((.sha | type) == "string" and (.at | type) == "number" and $now - .at < 3600 and $now >= .at) | .sha' "$cache" 2>/dev/null) &&
+    [[ $sha =~ ^[0-9a-f]{40}$ ]]; then
+    printf '%s\n' "$sha"
+    return 0
+  fi
+  json=$(gh_api "repos/$owner/$repo/commits/${ref:-HEAD}") || return 1
+  sha=$(jq -er '.sha' <<<"$json" 2>/dev/null) || return 1
+  [[ $sha =~ ^[0-9a-f]{40}$ ]] || return 1
+  mkdir -p "$(dirname "$cache")"
+  tmp=$(mktemp "$(dirname "$cache")/.heads.XXXXXX")
+  if { jq -ce 'if type == "object" then . else empty end' "$cache" 2>/dev/null || echo '{}'; } |
+    jq -c --arg k "$key" --arg s "$sha" --argjson now "$now" '.[$k] = {sha: $s, at: $now}' >"$tmp"; then
+    mv "$tmp" "$cache"
+  else
+    rm -f "$tmp"
+  fi
+  printf '%s\n' "$sha"
+}
+
 freshness() {
   [ "$#" -eq 0 ] || usage
   cd "$(git rev-parse --show-toplevel)"
@@ -838,13 +874,12 @@ cve() {
     "git+file://$PWD?rev=$main#$attr" "$no_build")
 
   # main with its root nixpkgs input moved to the head of the branch it follows.
-  local update locked="" branch="" refs head="" nixpkgs
+  local update locked="" branch="" head="" nixpkgs
   IFS=$'\t' read -r _ locked _ branch < <(nixpkgs_inputs "$main" | grep $'^nixpkgs\t') || true
   nixpkgs=$(jq -nc --arg b "$branch" --arg f "$locked" '{branch: $b, from: $f, to: null}')
   if [ -z "$locked" ] || [ -z "$branch" ]; then
     update='{"status":"skipped","reason":"no root nixpkgs input"}'
-  elif ! refs=$(gh_api "repos/NixOS/nixpkgs/git/matching-refs/heads/$branch") ||
-    ! head=$(jq -er --arg r "refs/heads/$branch" '.[] | select(.ref == $r) | .object.sha' <<<"$refs"); then
+  elif ! head=$(input_head NixOS nixpkgs "$branch"); then
     update=$(jq -c --argjson n "$nixpkgs" -n '{status: "skipped", reason: "upstream unavailable", nixpkgs: $n}')
   else
     nixpkgs=$(jq -c --arg h "$head" '.to = $h' <<<"$nixpkgs")

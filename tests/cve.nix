@@ -71,13 +71,14 @@
       grype_fixture() {
         printf '{"matches":%s,"descriptor":{"db":{"status":{"built":"2099-01-01T00:00:00Z"}}}}' "$2" >$FAKE_GRYPE/$1.json
       }
-      # upstream <sha>: head of nixos-unstable on (fake) GitHub.
-      upstream() {
+      # head_of <owner> <repo> <ref or HEAD> <sha>: head of that ref on (fake) GitHub.
+      head_of() {
         export FAKE_GH=$TMPDIR/gh
-        mkdir -p $FAKE_GH/repos/NixOS/nixpkgs/git/matching-refs/heads
-        printf '[{"ref":"refs/heads/nixos-unstable","object":{"sha":"%s","type":"commit"}}]' "$1" \
-          >$FAKE_GH/repos/NixOS/nixpkgs/git/matching-refs/heads/nixos-unstable
+        mkdir -p "$FAKE_GH/repos/$1/$2/commits/$(dirname "$3")"
+        printf '{"sha":"%s"}' "$4" >"$FAKE_GH/repos/$1/$2/commits/$3"
       }
+      # upstream <sha>: head of nixos-unstable on (fake) GitHub.
+      upstream() { head_of NixOS nixpkgs nixos-unstable "$1"; }
       lock nixpkgs ${A} 1000000 nixos-unstable
       git add flake.lock && git commit -qm lock
       ${script}
@@ -89,6 +90,40 @@
     main_at "$(git rev-parse main)" ${M}
   '';
 in {
+  cve_heads_cache = mkCve "cve-heads-cache" ''
+    ${deployedThenMain}
+    upstream ${A}
+    vulnx ${D}
+    vulnx ${M}
+    TABULARIUM_NOW=20270101T000000Z tabularium cve clochette >stdout
+    test "$(grep -c 'repos/NixOS/nixpkgs/commits/' $TMPDIR/gh.log)" -eq 1
+    TABULARIUM_NOW=20270101T003000Z tabularium cve clochette >stdout
+    test "$(grep -c 'repos/NixOS/nixpkgs/commits/' $TMPDIR/gh.log)" -eq 1
+    TABULARIUM_NOW=20270101T013001Z tabularium cve clochette >stdout
+    test "$(grep -c 'repos/NixOS/nixpkgs/commits/' $TMPDIR/gh.log)" -eq 2
+  '';
+
+  cve_heads_cache_broken = mkCve "cve-heads-cache-broken" ''
+    ${deployedThenMain}
+    upstream ${A}
+    vulnx ${D}
+    vulnx ${M}
+    mkdir -p $TABULARIUM_STORE && echo 'not json' >$TABULARIUM_STORE/.heads.json
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update.status == "scanned"' $export_file
+    jq -e 'type == "object"' $TABULARIUM_STORE/.heads.json
+  '';
+
+  cve_head_not_a_sha = mkCve "cve-head-not-a-sha" ''
+    ${deployedThenMain}
+    upstream 'not a sha'
+    vulnx ${D}
+    vulnx ${M}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update | .status == "skipped" and .reason == "upstream unavailable"' $export_file
+    if [ -e $TABULARIUM_STORE/.heads.json ] && jq -e 'length > 0' $TABULARIUM_STORE/.heads.json; then exit 1; fi
+  '';
+
   cve_deploy_diff = mkCve "cve-deploy-diff" ''
     ${deployedThenMain}
     vulnx ${D} '"CVE-2026-1","u","bind","9.20.29",8.1,1,0,1,2' '"CVE-2026-2","u","curl","8.16.0",5.3,1,0,0,1'
