@@ -126,6 +126,18 @@ in {
     jq -e '.predicate.comparisons.update.status == "ok"' $export_file
   '';
 
+  # nix prints its lock block on every call with an override: shown once, by the build.
+  cve_update_lock_warning_once = mkCve "cve-update-lock-warning-once" ''
+    ${inputsLock ""}
+    head_of o alpha stable ${B}
+    upstream ${B}
+    tabularium cve clochette >stdout 2>stderr
+    [ "$(grep -c '^warning: not writing modified lock file' stderr)" = 1 ]
+    [ "$(grep -c "^• Updated input" stderr)" = 1 ]
+    [ "$(grep -c "^  → " stderr)" = 1 ]
+    [ "$(grep -c '^fake nix: after the lock block' stderr)" = 3 ]
+  '';
+
   cve_update_input_unavailable = mkCve "cve-update-input-unavailable" ''
     ${inputsLock ""}
     head_of o alpha stable ${B}

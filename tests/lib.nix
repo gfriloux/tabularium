@@ -19,6 +19,16 @@
       prevprev=$prev prev=$a
     done
     [ -z "$ovr" ] || echo "$1$ovr" >>"$TMPDIR/nix-overrides.log"
+    # As nix does on every call that overrides an input of a locked flake.
+    if [ -n "$ovr" ]; then
+      {
+        echo "warning: not writing modified lock file of flake 'git+file:///fake?rev=0':"
+        echo "• Updated input 'nixpkgs':"
+        echo "    'github:o/r/old' (2026-01-01)"
+        echo "  → 'github:o/r/new' (2026-01-02)"
+        echo "fake nix: after the lock block"
+      } >&2
+    fi
     for a in "$@"; do
       case "$a" in
         --override-input) override=true ;;
