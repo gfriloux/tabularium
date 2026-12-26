@@ -12,6 +12,13 @@
   fakeNix = pkgs.writeShellScriptBin "nix" ''
     # The flake reference (first argument with a '#') and whether an input is overridden.
     ref="" override=false
+    # One line per call that overrides inputs: the subcommand, then each name=ref pair.
+    ovr="" prev="" prevprev=""
+    for a in "$@"; do
+      [ "$prevprev" != --override-input ] || ovr="$ovr $prev=$a"
+      prevprev=$prev prev=$a
+    done
+    [ -z "$ovr" ] || echo "$1$ovr" >>"$TMPDIR/nix-overrides.log"
     for a in "$@"; do
       case "$a" in
         --override-input) override=true ;;
@@ -124,6 +131,8 @@
           *)
             # nix build --no-link --print-out-paths <installable>: realises the toplevel.
             known_host
+            # FAKE_NIX_FAIL_INPUT=<name>: the build fails when that input is overridden.
+            case "$ovr " in *" ''${FAKE_NIX_FAIL_INPUT:-@}="*) echo "fake nix: build failed" >&2; exit 1 ;; esac
             echo "$(toplevel)" | tee -a "$TMPDIR/nix-realise.log"
             ;;
         esac
@@ -242,9 +251,20 @@
         exit 0
         ;;
     esac
+    echo "''${url#https://api.github.com/}" >>"$TMPDIR/gh.log"
     f=''${FAKE_GH:-}/''${url#https://api.github.com/}
-    [ -n "''${FAKE_GH:-}" ] && [ -f "$f" ] || exit 22
-    cat "$f"
+    # Offline: no answer at all.
+    [ -n "''${FAKE_GH:-}" ] || exit 7
+    # As curl -w '\n%{http_code}\t%{redirect_url}': the body, then the status and where a redirect leads.
+    # <path>.redirect holds the Location of a 301; no file: 404.
+    if [ -f "$f.redirect" ]; then
+      printf 'moved\n301\t%s' "$(cat "$f.redirect")"
+    elif [ -f "$f" ]; then
+      cat "$f"
+      printf '\n200\t'
+    else
+      printf 'not found\n404\t'
+    fi
   '';
   # sendmail -t: writes its arguments and stdin to $TMPDIR/sendmail.log; exits 75 when $TMPDIR/sendmail.fail exists.
   # Not a runtime input of the script: the real one is looked up on the caller's PATH.
@@ -296,6 +316,25 @@ in {
               locked: {type: "github", owner: "NixOS", repo: "nixpkgs", rev: $rev, lastModified: $lm},
               original: ({type: "github", owner: "nixos", repo: "nixpkgs"} + (if $ref == "" then {} else {ref: $ref} end))
             }' flake.lock >flake.lock.new
+        mv flake.lock.new flake.lock
+      }
+      # lock_inputs <name> <owner> <repo> <rev> [ref] [type]: root input of another repository in flake.lock
+      # (a type other than github is locked by url).
+      lock_inputs() {
+        [ -f flake.lock ] || echo '{"nodes":{"root":{"inputs":{}}},"root":"root","version":7}' >flake.lock
+        jq --arg n "$1" --arg o "$2" --arg r "$3" --arg rev "$4" --arg ref "''${5:-}" --arg t "''${6:-github}" '
+          .nodes.root.inputs[$n] = $n
+          | .nodes[$n] = {
+              locked: (if $t == "github" then {type: "github", owner: $o, repo: $r, rev: $rev, lastModified: 1000000}
+                       else {type: $t, url: "https://example.org/\($r).git", rev: $rev} end),
+              original: ((if $t == "github" then {type: "github", owner: $o, repo: $r} else {type: $t, url: "https://example.org/\($r).git"} end)
+                         + (if $ref == "" then {} else {ref: $ref} end))
+            }' flake.lock >flake.lock.new
+        mv flake.lock.new flake.lock
+      }
+      # lock_follows <name> <target>: root input that follows another (its lock value is a list).
+      lock_follows() {
+        jq --arg n "$1" --arg t "$2" '.nodes.root.inputs[$n] = [$t]' flake.lock >flake.lock.new
         mv flake.lock.new flake.lock
       }
       ${script}

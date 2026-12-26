@@ -23,6 +23,7 @@ set -x TABULARIUM_STORE ~/records
 | `.images/<hex>.<platform>.cdx.json` | `cve` | Inventory of one container image, by digest |
 | `.grype/` | `cve` | grype's database, 4.3 GB on disk |
 | `.kev/catalogue.json` | `urgent` | CISA KEV catalogue, refreshed after 24 h |
+| `.heads.json` | `cve` | Heads of the root `github` inputs (`owner/repo@ref`), reused for 1 hour |
 | `.web/` | `web` | The static site |
 
 Timestamps are UTC and sort by name: the newest file is the last one.
@@ -94,7 +95,7 @@ jq '.components | length' ~/.tabularium/nixos/sbom/skitarii/*.cdx.json
 | `deployments/` | The deployment history is gone: nothing else records it. Back it up |
 | `vex/` | The owner's judgements are gone. Back it up |
 | `sbom/`, `cve/`, `freshness/`, `urgency/` | Recomputed by their command; past exports are lost as history |
-| `.images/`, `.grype/`, `.kev/`, `.web/` | Caches: downloaded or generated again |
+| `.images/`, `.grype/`, `.kev/`, `.heads.json`, `.web/` | Caches: downloaded or generated again |
 
 ## What to delete
 
@@ -103,6 +104,7 @@ jq '.components | length' ~/.tabularium/nixos/sbom/skitarii/*.cdx.json
 | Recompute an SBOM (after a bombon change) | `<repo>/sbom/<host>/<commit>.cdx.json` |
 | Rescan an image from the registry | `.images/<hex>.<platform>.cdx.json` |
 | Force a KEV download | `.kev/catalogue.json` |
+| Resolve the heads of the inputs again before the hour | `.heads.json` |
 | Remove an exception | its statement in `<repo>/vex/<host>.openvex.json` (no command does it) |
 | Free disk space | `.grype/`, downloaded again at the next `cve` |
 
@@ -113,6 +115,6 @@ jq '.components | length' ~/.tabularium/nixos/sbom/skitarii/*.cdx.json
 | Records, SBOMs, exports, exceptions | Never |
 | Component list of a host | Only with `cve --osv`, to api.osv.dev |
 | Names of the declared images | To their registries, when `cve` pulls them |
-| Revisions of nixpkgs | To the GitHub API (`freshness`, `cve`) |
+| Revisions of nixpkgs, names of the root `github` inputs | To the GitHub API (`freshness`, `cve`) |
 
 When the store sits inside a repository, git-ignore it.

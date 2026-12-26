@@ -71,13 +71,14 @@
       grype_fixture() {
         printf '{"matches":%s,"descriptor":{"db":{"status":{"built":"2099-01-01T00:00:00Z"}}}}' "$2" >$FAKE_GRYPE/$1.json
       }
-      # upstream <sha>: head of nixos-unstable on (fake) GitHub.
-      upstream() {
+      # head_of <owner> <repo> <ref or HEAD> <sha>: head of that ref on (fake) GitHub.
+      head_of() {
         export FAKE_GH=$TMPDIR/gh
-        mkdir -p $FAKE_GH/repos/NixOS/nixpkgs/git/matching-refs/heads
-        printf '[{"ref":"refs/heads/nixos-unstable","object":{"sha":"%s","type":"commit"}}]' "$1" \
-          >$FAKE_GH/repos/NixOS/nixpkgs/git/matching-refs/heads/nixos-unstable
+        mkdir -p "$FAKE_GH/repos/$1/$2/commits/$(dirname "$3")"
+        printf '{"sha":"%s"}' "$4" >"$FAKE_GH/repos/$1/$2/commits/$3"
       }
+      # upstream <sha>: head of nixos-unstable on (fake) GitHub.
+      upstream() { head_of NixOS nixpkgs nixos-unstable "$1"; }
       lock nixpkgs ${A} 1000000 nixos-unstable
       git add flake.lock && git commit -qm lock
       ${script}
@@ -88,7 +89,410 @@
     git commit -q --allow-empty -m next
     main_at "$(git rev-parse main)" ${M}
   '';
+  # Root inputs of the update tests: alpha (ref stable), beta (no ref), delta (type git), echo (follows
+  # nixpkgs), all locked at A; `extra` (shell) runs before the commit, then a deploy and a main after it.
+  inputsLock = extra: ''
+    lock_inputs alpha o alpha ${A} stable
+    lock_inputs beta o beta ${A}
+    lock_inputs delta o delta ${A} "" git
+    lock_follows echo nixpkgs
+    ${extra}
+    git add flake.lock && git commit -qm inputs
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    vulnx ${U}
+    echo /nix/store/${U} >$FAKE_NIX_TOPLEVELS/update
+  '';
 in {
+  cve_update_inputs = mkCve "cve-update-inputs" ''
+    ${inputsLock ""}
+    head_of o alpha stable ${B}
+    head_of o beta HEAD ${A}
+    upstream ${B}
+    tabularium cve clochette >stdout
+    grep -qx 'build alpha=github:o/alpha/${B} nixpkgs=github:NixOS/nixpkgs/${B}' <(sort -u $TMPDIR/nix-overrides.log | grep '^build')
+    absent 'beta=' $TMPDIR/nix-overrides.log
+    absent 'echo=' $TMPDIR/nix-overrides.log
+    absent 'delta=' $TMPDIR/nix-overrides.log
+    jq -e '.predicate.states.update
+      | (.inputs | map([.name, .status])) == [["alpha","moved"],["beta","current"],["nixpkgs","moved"]]
+        and (.inputs[0] == {name: "alpha", owner: "o", repo: "alpha", ref: "stable", from: "${A}", to: "${B}", status: "moved"})
+        and .inputsSkipped == [{name: "delta", reason: "not github"}]
+        and .fallback == null
+        and .nixpkgs == {branch: "nixos-unstable", from: "${A}", to: "${B}"}' $export_file
+    grep -qx 'update: 3 inputs, 2 moved (alpha, nixpkgs)' stdout
+    grep -qx 'update: not moved: delta (not github)' stdout
+    jq -e '.predicate.comparisons.update.status == "ok"' $export_file
+  '';
+
+  cve_update_input_unavailable = mkCve "cve-update-input-unavailable" ''
+    ${inputsLock ""}
+    head_of o alpha stable ${B}
+    upstream ${B}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update
+      | (.inputs | map([.name, .status, .to])) == [["alpha","moved","${B}"],["beta","unavailable",null],["nixpkgs","moved","${B}"]]
+        and (.warnings | index("input beta: upstream unavailable") != null)' $export_file
+    jq -e '.predicate.states.main.warnings | index("input beta: upstream unavailable") == null' $export_file
+    jq -e '.predicate.comparisons.update.status == "degraded"' $export_file
+    grep -qx 'update: 3 inputs, 2 moved (alpha, nixpkgs)' stdout
+    grep -qx 'update: not moved: beta (upstream unavailable), delta (not github)' stdout
+    absent 'beta=' $TMPDIR/nix-overrides.log
+  '';
+
+  cve_update_inputs_current = mkCve "cve-update-inputs-current" ''
+    ${inputsLock ""}
+    head_of o alpha stable ${A}
+    head_of o beta HEAD ${A}
+    upstream ${A}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update.toplevel == .predicate.states.main.toplevel' $export_file
+    if [ -e $TMPDIR/nix-overrides.log ]; then exit 1; fi
+    jq -e '.predicate.states.update.inputs | map(.status) == ["current","current","current"]' $export_file
+    grep -qx 'update: 3 inputs, none moved' stdout
+  '';
+
+  cve_update_no_ref = mkCve "cve-update-no-ref" ''
+    ${inputsLock ""}
+    head_of o alpha stable ${A}
+    head_of o beta HEAD ${B}
+    upstream ${A}
+    tabularium cve clochette >stdout
+    grep -q 'repos/o/beta/commits/HEAD' $TMPDIR/gh.log
+    jq -e '.predicate.states.update.inputs | map(select(.name == "beta")) == [{name: "beta", owner: "o", repo: "beta", ref: "", from: "${A}", to: "${B}", status: "moved"}]' $export_file
+    grep -qx 'build beta=github:o/beta/${B}' <(sort -u $TMPDIR/nix-overrides.log | grep '^build')
+  '';
+
+  # A repository renamed upstream: the API answers 301 to another api.github.com path, followed once.
+  cve_update_input_redirect = mkCve "cve-update-input-redirect" ''
+    ${inputsLock ""}
+    head_of o beta HEAD ${A}
+    upstream ${A}
+    mkdir -p $FAKE_GH/repositories/42/commits $FAKE_GH/repos/o/alpha/commits
+    printf '{"sha":"%s"}' ${B} >$FAKE_GH/repositories/42/commits/stable
+    echo https://api.github.com/repositories/42/commits/stable >$FAKE_GH/repos/o/alpha/commits/stable.redirect
+    tabularium cve clochette >stdout
+    grep -qx 'repositories/42/commits/stable' $TMPDIR/gh.log
+    jq -e '.predicate.states.update.inputs | map(select(.name == "alpha") | [.to, .status]) == [["${B}", "moved"]]' $export_file
+    grep -qx 'build alpha=github:o/alpha/${B}' <(sort -u $TMPDIR/nix-overrides.log | grep '^build')
+  '';
+
+  # A redirect that leaves api.github.com is not followed: nothing is asked of another host.
+  cve_update_input_redirect_elsewhere = mkCve "cve-update-input-redirect-elsewhere" ''
+    ${inputsLock ""}
+    head_of o beta HEAD ${B}
+    upstream ${A}
+    mkdir -p $FAKE_GH/repos/o/alpha/commits
+    echo https://example.org/repos/o/alpha/commits/stable >$FAKE_GH/repos/o/alpha/commits/stable.redirect
+    tabularium cve clochette >stdout 2>err
+    absent 'example.org' $TMPDIR/gh.log
+    absent 'URL in argv' err
+    jq -e '.predicate.states.update.inputs | map(select(.name == "alpha") | [.to, .status]) == [[null, "unavailable"]]' $export_file
+  '';
+
+  cve_update_no_nixpkgs = mkCve "cve-update-no-nixpkgs" ''
+    ${inputsLock "jq 'del(.nodes.nixpkgs) | del(.nodes.root.inputs.nixpkgs) | del(.nodes.root.inputs.echo)' flake.lock >flake.lock.new && mv flake.lock.new flake.lock"}
+    head_of o alpha stable ${B}
+    head_of o beta HEAD ${A}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update | .status == "scanned" and .nixpkgs == {branch: "", from: "", to: null}
+      and (.inputs | map(.name)) == ["alpha","beta"]' $export_file
+    grep -qx 'update: 2 inputs, 1 moved (alpha)' stdout
+  '';
+
+  cve_update_no_input = mkCve "cve-update-no-input" ''
+    lock_inputs delta o delta ${A} "" git
+    jq 'del(.nodes.nixpkgs) | del(.nodes.root.inputs.nixpkgs)' flake.lock >flake.lock.new && mv flake.lock.new flake.lock
+    git add flake.lock && git commit -qm inputs
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update
+      | .status == "skipped" and .reason == "no root input to update" and .inputs == []
+        and .inputsSkipped == [{name: "delta", reason: "not github"}] and .fallback == null' $export_file
+    grep -qx 'update: not moved: delta (not github)' stdout
+    absent '^update: 0 inputs' stdout
+  '';
+
+  cve_update_bad_lock_names = mkCve "cve-update-bad-lock-names" ''
+    lock_inputs alpha o "a b" ${A} stable
+    git add flake.lock && git commit -qm inputs
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    vulnx ${U}
+    echo /nix/store/${U} >$FAKE_NIX_TOPLEVELS/update
+    upstream ${B}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update.inputs | map([.name, .status, .to]) == [["alpha","unavailable",null],["nixpkgs","moved","${B}"]]' $export_file
+    absent 'a b' $TMPDIR/gh.log
+    absent 'a%20b' $TMPDIR/gh.log
+    grep -qx 'update: not moved: alpha (upstream unavailable)' stdout
+  '';
+
+  # A control character in a lock string: one input, unavailable, no request, no override.
+  cve_update_lock_newline = mkCve "cve-update-lock-newline" ''
+    lock_inputs alpha o alpha ${A} stable
+    jq '.nodes.alpha.locked.owner = "x\nfoo" | .nodes.alpha.locked.repo = "stable" | .nodes.alpha.original.ref = "main"' flake.lock >flake.lock.new && mv flake.lock.new flake.lock
+    lock_inputs beta o beta ${A}
+    jq '.nodes.root.inputs["be\nta"] = "beta" | del(.nodes.root.inputs.beta)' flake.lock >flake.lock.new && mv flake.lock.new flake.lock
+    git add flake.lock && git commit -qm inputs
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    vulnx ${U}
+    echo /nix/store/${U} >$FAKE_NIX_TOPLEVELS/update
+    upstream ${B}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update.inputs | map([.name, .status, .to]) == [["alpha","unavailable",null],["be\nta","unavailable",null],["nixpkgs","moved","${B}"]]' $export_file
+    absent 'repos/stable' $TMPDIR/gh.log
+    absent 'foo' $TMPDIR/gh.log
+    absent 'repos/o/beta' $TMPDIR/gh.log
+    grep -qx 'build nixpkgs=github:NixOS/nixpkgs/${B}' <(sort -u $TMPDIR/nix-overrides.log | grep '^build')
+    grep -qx 'update: not moved: alpha (upstream unavailable), be?ta (upstream unavailable)' stdout
+  '';
+
+  cve_update_slash_in_names = mkCve "cve-update-slash-in-names" ''
+    lock_inputs alpha "o/x" alpha ${A} stable
+    lock_inputs beta o "b/c" ${A}
+    git add flake.lock && git commit -qm inputs
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    upstream ${A}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update.inputs | map(select(.name != "nixpkgs") | .status) == ["unavailable","unavailable"]' $export_file
+    absent 'o/x' $TMPDIR/gh.log
+    absent 'b/c' $TMPDIR/gh.log
+    absent 'repos/o/b' $TMPDIR/gh.log
+  '';
+
+  # An input `nix flake update` does not move (pinned by rev), one another reference follows (indirect), one of
+  # another host: skipped with a reason, no request, no override; the others still move.
+  cve_update_input_pinned = mkCve "cve-update-input-pinned" ''
+    ${inputsLock "jq '.nodes.alpha.original.rev = \"${B}\"' flake.lock >flake.lock.new && mv flake.lock.new flake.lock"}
+    head_of o alpha stable ${B}
+    head_of o beta HEAD ${B}
+    upstream ${B}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update
+      | (.inputs | map(.name)) == ["beta","nixpkgs"]
+        and .inputsSkipped == [{name: "alpha", reason: "pinned"}, {name: "delta", reason: "not github"}]' $export_file
+    absent 'repos/o/alpha' $TMPDIR/gh.log
+    absent 'alpha=' $TMPDIR/nix-overrides.log
+    grep -qx 'update: not moved: alpha (pinned), delta (not github)' stdout
+  '';
+
+  cve_update_input_indirect = mkCve "cve-update-input-indirect" ''
+    ${inputsLock "jq '.nodes.alpha.original = {type: \"indirect\", id: \"alpha\", ref: \"stable\"}' flake.lock >flake.lock.new && mv flake.lock.new flake.lock"}
+    head_of o alpha stable ${B}
+    head_of o alpha HEAD ${B}
+    head_of o beta HEAD ${B}
+    upstream ${B}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update
+      | (.inputs | map(.name)) == ["beta","nixpkgs"]
+        and .inputsSkipped == [{name: "alpha", reason: "not github"}, {name: "delta", reason: "not github"}]' $export_file
+    absent 'repos/o/alpha' $TMPDIR/gh.log
+    absent 'alpha=' $TMPDIR/nix-overrides.log
+    grep -qx 'update: not moved: alpha (not github), delta (not github)' stdout
+  '';
+
+  # nixpkgs itself follows the registry: skipped, the state is still computed from the other input.
+  cve_update_input_indirect_nixpkgs = mkCve "cve-update-input-indirect-nixpkgs" ''
+    ${inputsLock "jq '.nodes.nixpkgs.original = {type: \"indirect\", id: \"nixpkgs\"}' flake.lock >flake.lock.new && mv flake.lock.new flake.lock"}
+    head_of o alpha stable ${B}
+    head_of o beta HEAD ${A}
+    head_of NixOS nixpkgs HEAD ${B}
+    upstream ${B}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update
+      | .status == "scanned" and .nixpkgs == {branch: "", from: "", to: null}
+        and (.inputs | map([.name, .status])) == [["alpha","moved"],["beta","current"]]
+        and (.inputsSkipped | map(.name)) == ["delta","nixpkgs"]' $export_file
+    absent 'repos/NixOS/nixpkgs/commits/' $TMPDIR/gh.log
+    absent 'nixpkgs=' $TMPDIR/nix-overrides.log
+    grep -qx 'update: not moved: delta (not github), nixpkgs (not github)' stdout
+  '';
+
+  cve_update_input_other_host = mkCve "cve-update-input-other-host" ''
+    ${inputsLock "jq '.nodes.alpha.original.host = \"ghe.corp\" | .nodes.beta.locked.host = \"ghe.corp\"' flake.lock >flake.lock.new && mv flake.lock.new flake.lock"}
+    head_of o alpha stable ${B}
+    head_of o beta HEAD ${B}
+    upstream ${B}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update
+      | (.inputs | map(.name)) == ["nixpkgs"]
+        and .inputsSkipped == [{name: "alpha", reason: "other host"}, {name: "beta", reason: "other host"}, {name: "delta", reason: "not github"}]' $export_file
+    absent 'repos/o/' $TMPDIR/gh.log
+    absent 'alpha=' $TMPDIR/nix-overrides.log
+    absent 'beta=' $TMPDIR/nix-overrides.log
+    grep -qx 'update: not moved: alpha (other host), beta (other host), delta (not github)' stdout
+  '';
+
+  # A host written github.com is the default host: the input is taken.
+  cve_update_input_host_github = mkCve "cve-update-input-host-github" ''
+    ${inputsLock "jq '.nodes.alpha.original.host = \"github.com\"' flake.lock >flake.lock.new && mv flake.lock.new flake.lock"}
+    head_of o alpha stable ${B}
+    head_of o beta HEAD ${A}
+    upstream ${A}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update.inputs | map([.name, .status]) == [["alpha","moved"],["beta","current"],["nixpkgs","current"]]' $export_file
+  '';
+
+  # A number where the lock has a string: an input of its own, never an abort of cve.
+  cve_update_lock_non_string = mkCve "cve-update-lock-non-string" ''
+    ${inputsLock "jq '.nodes.alpha.locked.owner = 5 | .nodes.beta.original.ref = 7' flake.lock >flake.lock.new && mv flake.lock.new flake.lock"}
+    head_of o beta HEAD ${B}
+    upstream ${B}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update
+      | .status == "scanned" and (.inputs | map(.name)) == ["nixpkgs"]
+        and .inputsSkipped == [{name: "alpha", reason: "not github"}, {name: "beta", reason: "not github"}, {name: "delta", reason: "not github"}]' $export_file
+    absent 'repos/5' $TMPDIR/gh.log
+  '';
+
+  # A flake.lock on main that is not JSON, or has no root: no input to update, never an abort.
+  cve_update_lock_unreadable = mkCve "cve-update-lock-unreadable" ''
+    echo 'not json' >flake.lock
+    git add flake.lock && git commit -qm inputs
+    ${deployedThenMain}
+    vulnx ${D}
+    vulnx ${M}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update | .status == "skipped" and .reason == "no root input to update" and .inputs == [] and .inputsSkipped == []' $export_file
+    echo '{"nodes":{}}' >flake.lock
+    git add flake.lock && git commit -qm noroot
+    main_at "$(git rev-parse main)" ${M}
+    TABULARIUM_NOW=20261108T130000Z tabularium cve clochette >stdout
+    jq -e '.predicate.states.update | .status == "skipped" and .reason == "no root input to update"' $TABULARIUM_STORE/nixos/cve/clochette/20261108T130000Z.json
+  '';
+
+  # alpha and nixpkgs moved, a build overriding alpha fails: nixpkgs alone is built, alpha is kept.
+  cve_update_fallback = mkCve "cve-update-fallback" ''
+    ${inputsLock ""}
+    head_of o alpha stable ${B}
+    head_of o beta HEAD ${A}
+    upstream ${B}
+    FAKE_NIX_FAIL_INPUT=alpha tabularium cve clochette >stdout 2>err
+    jq -e '.predicate.states.update
+      | .status == "scanned" and .fallback == "nixpkgs"
+        and (.inputs | map([.name, .status, .to])) == [["alpha","kept","${B}"],["beta","current","${A}"],["nixpkgs","moved","${B}"]]
+        and (.warnings | index("every input: build failed, nixpkgs only") != null)' $export_file
+    jq -e '.predicate.comparisons.update.status == "degraded"' $export_file
+    sort -u $TMPDIR/nix-overrides.log | grep '^build' >builds
+    grep -qx 'build alpha=github:o/alpha/${B} nixpkgs=github:NixOS/nixpkgs/${B}' builds
+    grep -qx 'build nixpkgs=github:NixOS/nixpkgs/${B}' builds
+    grep -qx 'update: 3 inputs, 1 moved (nixpkgs)' stdout
+    grep -qx 'update: not moved: alpha (kept), delta (not github)' stdout
+    grep -qx 'update: all inputs failed (build), nixpkgs only' stdout
+  '';
+
+  # The fallback fails too: the failed state of that run is kept.
+  cve_update_fallback_none = mkCve "cve-update-fallback-none" ''
+    ${inputsLock ""}
+    head_of o alpha stable ${B}
+    head_of o beta HEAD ${A}
+    upstream ${B}
+    FAKE_NIX_FAIL_INPUT=nixpkgs tabularium cve clochette >stdout 2>err
+    jq -e '.predicate.states.update
+      | .status == "failed" and .reason == "build failed" and .fallback == "nixpkgs"
+        and (.inputs | map([.name, .status])) == [["alpha","kept"],["beta","current"],["nixpkgs","moved"]]
+        and (.warnings | index("every input: build failed, nixpkgs only") != null)' $export_file
+    jq -e '.predicate.comparisons.update == {status: "unavailable"}' $export_file
+    grep -qx 'update: all inputs failed (build), nixpkgs only' stdout
+  '';
+
+  # nixpkgs is the only input moved and its build fails: one attempt, no fallback.
+  cve_update_fail_nixpkgs_only = mkCve "cve-update-fail-nixpkgs-only" ''
+    ${inputsLock ""}
+    head_of o alpha stable ${A}
+    head_of o beta HEAD ${A}
+    upstream ${B}
+    FAKE_NIX_FAIL_INPUT=nixpkgs tabularium cve clochette >stdout 2>err
+    jq -e '.predicate.states.update
+      | .status == "failed" and .fallback == null and (.inputs | map(.status)) == ["current","current","moved"]' $export_file
+    [ "$(grep -c '^build' $TMPDIR/nix-overrides.log)" -eq 2 ]
+    absent 'all inputs failed' stdout
+  '';
+
+  # A vulnxscan failure is not a build failure: no second run.
+  cve_update_fail_scan_no_fallback = mkCve "cve-update-fail-scan-no-fallback" ''
+    ${inputsLock ""}
+    rm $FAKE_VULNX/${U}.csv
+    head_of o alpha stable ${B}
+    head_of o beta HEAD ${A}
+    upstream ${B}
+    tabularium cve clochette >stdout 2>err
+    jq -e '.predicate.states.update
+      | .status == "failed" and .fallback == null and (.inputs | map(.status)) == ["moved","current","moved"]' $export_file
+    [ "$(grep -c '^build' $TMPDIR/nix-overrides.log)" -eq 2 ]
+    absent 'all inputs failed' stdout
+  '';
+
+  cve_update_no_build = mkCve "cve-update-no-build" ''
+    ${inputsLock ""}
+    head_of o alpha stable ${B}
+    head_of o beta HEAD ${A}
+    upstream ${A}
+    FAKE_NIX_TO_BUILD=3 tabularium cve clochette --no-build >stdout 2>/dev/null
+    jq -e '.predicate.states.update
+      | .status == "skipped" and (.inputs | map(.status)) == ["moved","current","current"] and .fallback == null
+        and .inputsSkipped == [{name: "delta", reason: "not github"}]' $export_file
+    grep -qx 'update: 3 inputs, 1 moved (alpha)' stdout
+  '';
+
+  cve_heads_cache = mkCve "cve-heads-cache" ''
+    ${deployedThenMain}
+    upstream ${A}
+    vulnx ${D}
+    vulnx ${M}
+    TABULARIUM_NOW=20270101T000000Z tabularium cve clochette >stdout
+    test "$(grep -c 'repos/NixOS/nixpkgs/commits/' $TMPDIR/gh.log)" -eq 1
+    TABULARIUM_NOW=20270101T003000Z tabularium cve clochette >stdout
+    test "$(grep -c 'repos/NixOS/nixpkgs/commits/' $TMPDIR/gh.log)" -eq 1
+    TABULARIUM_NOW=20270101T013001Z tabularium cve clochette >stdout
+    test "$(grep -c 'repos/NixOS/nixpkgs/commits/' $TMPDIR/gh.log)" -eq 2
+  '';
+
+  cve_heads_cache_broken = mkCve "cve-heads-cache-broken" ''
+    ${deployedThenMain}
+    upstream ${A}
+    vulnx ${D}
+    vulnx ${M}
+    mkdir -p $TABULARIUM_STORE && echo 'not json' >$TABULARIUM_STORE/.heads.json
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update.status == "scanned"' $export_file
+    jq -e 'type == "object"' $TABULARIUM_STORE/.heads.json
+  '';
+
+  # A cache holding an object then garbage is rewritten whole, then served.
+  cve_heads_cache_trailing_garbage = mkCve "cve-heads-cache-trailing-garbage" ''
+    ${deployedThenMain}
+    upstream ${A}
+    vulnx ${D}
+    vulnx ${M}
+    mkdir -p $TABULARIUM_STORE
+    printf '{"x":1}\ngarbage\n' >$TABULARIUM_STORE/.heads.json
+    tabularium cve clochette >stdout
+    jq -se 'length == 1 and (.[0] | type) == "object"' $TABULARIUM_STORE/.heads.json
+    test "$(grep -c 'repos/NixOS/nixpkgs/commits/' $TMPDIR/gh.log)" -eq 1
+    TABULARIUM_NOW=20261108T123000Z tabularium cve clochette >stdout
+    test "$(grep -c 'repos/NixOS/nixpkgs/commits/' $TMPDIR/gh.log)" -eq 1
+  '';
+
+  cve_head_not_a_sha = mkCve "cve-head-not-a-sha" ''
+    ${deployedThenMain}
+    upstream 'not a sha'
+    vulnx ${D}
+    vulnx ${M}
+    tabularium cve clochette >stdout
+    jq -e '.predicate.states.update | .status == "skipped" and .reason == "upstream unavailable"' $export_file
+    if [ -e $TABULARIUM_STORE/.heads.json ] && jq -e 'length > 0' $TABULARIUM_STORE/.heads.json; then exit 1; fi
+  '';
+
   cve_deploy_diff = mkCve "cve-deploy-diff" ''
     ${deployedThenMain}
     vulnx ${D} '"CVE-2026-1","u","bind","9.20.29",8.1,1,0,1,2' '"CVE-2026-2","u","curl","8.16.0",5.3,1,0,0,1'
