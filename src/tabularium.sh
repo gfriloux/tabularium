@@ -503,6 +503,18 @@ sbom() {
   sbom_summary "$file"
 }
 
+# nix eval, its stderr without the "not writing modified lock file" block: nix
+# prints it on every call that overrides an input, the build already showed it.
+# The rest of stderr comes out when the evaluation ends.
+nix_eval() {
+  local err code=0
+  err=$(mktemp)
+  nix eval "$@" 2>"$err" || code=$?
+  sed -E ':w; /^warning: not writing modified lock file /{:a; $d; N; /\n(• |  )[^\n]*$/{s/\n[^\n]*$//; ba}; s/^[^\n]*\n//; bw}' "$err" >&2 || cat "$err" >&2
+  rm -f "$err"
+  return "$code"
+}
+
 # What one state exposes: <toplevel> is its store path, <config> the installable
 # of its NixOS system, then extra nix arguments. Prints the exposure JSON, or null
 # when the evaluation fails; warnings go to file descriptor 3, one per line.
@@ -512,7 +524,7 @@ cve_exposure() {
   local toplevel=$1 config=$2 dir i line roots
   shift 2
   dir=$(mktemp -d)
-  if ! nix eval --json --impure "$config" "$@" \
+  if ! nix_eval --json --impure "$config" "$@" \
     --apply "s: let e = import $TABULARIUM_NIX/exposure.nix s; in {inherit (e) deduced images containers platform;}" >"$dir/eval.json"; then
     echo null >"${TABULARIUM_CONTAINERS_FILE:-/dev/null}"
     rm -rf "$dir"
@@ -761,7 +773,7 @@ cve_state() {
     path=$target
   fi
   if [ -n "$config" ]; then
-    important=$(nix eval --json --impure "$config" "$@" --apply "import $TABULARIUM_NIX/important.nix") || important=null
+    important=$(nix_eval --json --impure "$config" "$@" --apply "import $TABULARIUM_NIX/important.nix") || important=null
   fi
 
   dir=$(mktemp -d)
