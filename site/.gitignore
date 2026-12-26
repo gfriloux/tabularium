@@ -3,3 +3,4 @@ dist/
 .astro/
 # Written by scripts/sync.mjs from ../README.md and ../docs/*.md
 src/content/docs/
+src/generated/

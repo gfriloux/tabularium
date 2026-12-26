@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tabularium : le parcours, deuxième tour</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400;600&family=Atkinson+Hyperlegible+Next:wght@400;600&family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&display=swap" rel="stylesheet">
+<style>
+:root{--deep:#103a32;--deeper:#0a2620;--line:#2f6b5d;--pale:#c9ebe1;--paper:#f4f6f0;--ink:#18201c;--mute:#57625a;--verd:#1f6b5c;--bronze:#e0b25a;--bronze-d:#8a5a14;--sand:#f1e2bd;--rule:#cfd5ca}
+*{box-sizing:border-box}
+body{margin:0;font-family:'Atkinson Hyperlegible Next',sans-serif;font-size:17px;line-height:1.6;color:var(--ink);background:var(--paper)}
+.wrap{max-width:1120px;margin:0 auto;padding:0 2rem}
+h1,h2,h3,h4,.brand{font-family:'Bricolage Grotesque',sans-serif;font-weight:700;letter-spacing:-.02em}
+code,pre,.mono{font-family:'Atkinson Hyperlegible Mono',monospace}
+pre{margin:0;overflow-x:auto}
+a{color:inherit}
+table{border-collapse:collapse;width:100%}
+.sep{font:13px system-ui,sans-serif;padding:.5rem 1rem;background:#333;color:#ddd}
+.sep b{color:#fff}
+
+/* marque */
+.marks{display:grid;grid-template-columns:repeat(3,1fr);gap:2rem;padding:2.5rem 0}
+.marks figure{margin:0;background:#fff;border:1px solid var(--rule);border-radius:8px;padding:1.5rem;display:flex;flex-direction:column;gap:1rem}
+.marks .lock{display:flex;align-items:center;gap:.8rem;font-size:1.7rem}
+.marks .lock svg{width:56px;height:56px;flex:none}
+.marks .dark{background:var(--deep);color:var(--paper);border-radius:6px;padding:1rem;display:flex;align-items:center;gap:.8rem;font-size:1.3rem}
+.marks .dark svg{width:40px;height:40px}
+.marks figcaption{font-size:15px;color:var(--mute)}
+.marks figcaption b{color:var(--ink);display:block}
+
+/* accueil */
+.hero{background:var(--deep);color:var(--paper)}
+nav{display:flex;gap:1.6rem;align-items:center;padding:1.2rem 0;font-size:15px}
+nav .brand{display:flex;align-items:center;gap:.6rem;font-size:1.3rem;margin-right:auto}
+nav .brand svg{width:34px;height:34px}
+nav a{text-decoration:none}
+.hero nav a{color:var(--pale)}
+.hero .top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:3rem;align-items:center;padding:3rem 0 4rem}
+.hero h1{font-size:clamp(2.4rem,5vw,4rem);line-height:1;margin:0 0 1.2rem}
+.hero .lead{font-size:1.2rem;color:var(--pale);margin:0 0 1.8rem;max-width:40ch}
+.try{background:var(--deeper);border-radius:6px;padding:.9rem 1.1rem;font-size:14px;display:flex;justify-content:space-between;gap:1rem;align-items:center}
+.try button{font:600 13px 'Atkinson Hyperlegible Next',sans-serif;background:var(--bronze);color:var(--deeper);border:0;border-radius:4px;padding:.35rem .7rem;cursor:pointer}
+.hero .sub{font-size:15px;color:var(--pale);margin:.9rem 0 0}
+.term{background:var(--deeper);border-radius:10px;font-size:13.5px;overflow:hidden;position:relative}
+.term .bar{padding:.6rem 1rem;border-bottom:1px solid var(--line);color:var(--pale);display:flex;justify-content:space-between}
+.term .body{padding:1.2rem 1.2rem 4.2rem;overflow-x:auto;font-size:14.5px}
+.term th{text-align:left;font-weight:400;color:#9cc9bc;padding:.25rem .9rem .5rem 0;white-space:nowrap}
+.term td{padding:.25rem .9rem .25rem 0;white-space:nowrap}
+.term .u{color:var(--deeper);background:var(--bronze);padding:0 .4rem;font-weight:600}
+.term .q{color:var(--bronze)}
+.term .exit{margin-top:.9rem;color:#9cc9bc}
+.buddy{position:absolute;right:16px;bottom:12px;width:64px}
+
+.steps{background:var(--paper)}
+.steps h2{font-size:2.2rem;margin:0;padding:3.5rem 0 1.5rem}
+.steps ol{list-style:none;margin:0;padding:0 0 3rem;counter-reset:s;display:grid;grid-template-columns:repeat(3,1fr);gap:2rem}
+.steps li{counter-increment:s;border-top:3px solid var(--verd);padding-top:1rem}
+.steps li::before{content:counter(s);font:700 2.6rem/1 'Bricolage Grotesque',sans-serif;color:var(--bronze-d)}
+.steps h3{font-size:1.35rem;line-height:1.15;margin:.5rem 0 .4rem}
+.steps p{margin:0 0 .8rem}
+.steps pre{background:var(--deeper);color:var(--paper);border-radius:6px;padding:.8rem 1rem;font-size:13.5px}
+.steps small{display:block;margin-top:.6rem;color:var(--mute);font-size:14px}
+
+.read{background:var(--sand)}
+.read .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:3rem;padding:3.5rem 0}
+.read h2{font-size:2.2rem;line-height:1.05;margin:0 0 .8rem}
+.read dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:.9rem 1.2rem;align-items:baseline}
+.read dt{font-family:'Atkinson Hyperlegible Mono',monospace;font-weight:600;background:var(--paper);padding:.1rem .5rem;border-radius:3px;white-space:nowrap}
+.read dd{margin:0}
+
+.ways{display:grid;grid-template-columns:repeat(3,1fr);gap:2rem;padding:3.5rem 0}
+.ways a{display:block;text-decoration:none;border-top:3px solid var(--ink);padding-top:.9rem}
+.ways h3{font-size:1.35rem;margin:0 0 .3rem}
+.ways p{margin:0;color:var(--mute)}
+
+/* guide */
+.light nav{border-bottom:1px solid var(--rule)}
+.light nav a.here{font-weight:600;color:var(--verd)}
+.guide{display:grid;grid-template-columns:200px minmax(0,1fr) 240px;gap:2.5rem;padding:3rem 0 4rem}
+.rail{list-style:none;margin:0;padding:0;font-size:15px}
+.rail li{padding:0 0 1.4rem 1.6rem;border-left:2px solid var(--rule);position:relative}
+.rail li:last-child{border-left-color:transparent}
+.rail li::before{content:'';position:absolute;left:-7px;top:.3rem;width:12px;height:12px;border-radius:50%;background:var(--paper);border:2px solid #7c877e}
+.rail li.done{border-left-color:var(--verd)}
+.rail li.done::before{background:var(--verd);border-color:var(--verd)}
+.rail li.here{font-weight:600}
+.rail li.here::before{background:var(--bronze-d);border-color:var(--bronze-d)}
+.rail small{display:block;color:var(--mute);font-weight:400}
+.guide h2{font-size:2.5rem;line-height:1.05;margin:0 0 .6rem}
+.guide h4{font-size:1.3rem;margin:2rem 0 .4rem}
+.guide .meta{color:var(--mute);margin:0 0 1.5rem}
+.guide pre{background:var(--deeper);color:var(--paper);border-radius:6px;padding:1rem 1.2rem;font-size:14.5px;margin:.8rem 0 1.2rem}
+.guide p code,.ref p code,.read code{background:#e2e6dc;padding:.1em .35em;border-radius:3px;font-size:.9em}
+.check{background:#e2ede8;border-radius:8px;padding:1rem 1.2rem;margin:1.8rem 0;display:flex;gap:.9rem;align-items:flex-start}
+.check input{width:1.3rem;height:1.3rem;margin:.2rem 0 0;accent-color:var(--verd);flex:none}
+.check label{cursor:pointer}
+.go{display:inline-block;padding:.75rem 1.4rem;background:var(--verd);color:var(--paper);text-decoration:none;border-radius:6px;font-weight:600}
+.why{font-size:15px;line-height:1.5;color:#323b35}
+.why svg{width:110px;display:block;margin-bottom:.8rem}
+.why p{border-top:2px solid var(--bronze-d);padding-top:.6rem;margin:0 0 1.6rem}
+
+/* référence */
+.ref{display:grid;grid-template-columns:230px minmax(0,1fr);gap:3.5rem;padding:3rem 0 4rem}
+.cmds{list-style:none;margin:0;padding:0;font-size:15px}
+.cmds li{padding:.35rem 0}
+.cmds li.here{font-weight:600;color:var(--verd)}
+.cmds .g{font:700 13px 'Bricolage Grotesque',sans-serif;color:var(--mute);padding-top:1rem}
+.ref h2{font-size:2.5rem;line-height:1.05;margin:0 0 .4rem}
+.ref .q{font-size:1.2rem;color:var(--mute);margin:0 0 1.5rem}
+.syn{background:var(--deeper);color:var(--paper);border-radius:6px;padding:1rem 1.2rem;font-size:14.5px}
+.facts{display:grid;grid-template-columns:repeat(3,1fr);margin:1.2rem 0 2rem;border:1px solid var(--rule);border-radius:8px;background:#fff}
+.facts div{padding:.9rem 1.1rem;border-right:1px solid var(--rule)}
+.facts div:last-child{border-right:0}
+.facts b{display:block;font-size:14px;color:var(--mute);font-weight:400}
+.ref h4{font-size:1.3rem;margin:2rem 0 .5rem}
+.ref table{font-size:15.5px;max-width:760px}
+.ref th{text-align:left;font-weight:600;padding:.5rem 1rem .5rem 0;border-bottom:2px solid var(--bronze-d)}
+.ref td{padding:.55rem 1rem .55rem 0;border-bottom:1px solid var(--rule);vertical-align:top}
+.ref td:first-child{font-family:'Atkinson Hyperlegible Mono',monospace;white-space:nowrap}
+
+@media (max-width:860px){
+  .marks,.hero .top,.steps ol,.read .in,.ways,.guide,.ref,.facts{grid-template-columns:1fr}
+  .facts div{border-right:0;border-bottom:1px solid var(--rule)}
+}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <!-- 1 : la tablette de cire, sobre -->
+  <symbol id="m-tab" viewBox="0 0 64 64">
+    <rect x="6" y="8" width="52" height="48" rx="6" fill="#b07a1c"/>
+    <rect x="12" y="14" width="40" height="36" rx="2" fill="#103a32"/>
+    <rect x="17" y="21" width="24" height="3.5" rx="1.75" fill="#c9ebe1"/>
+    <rect x="17" y="30" width="30" height="3.5" rx="1.75" fill="#e0b25a"/>
+    <rect x="17" y="39" width="18" height="3.5" rx="1.75" fill="#c9ebe1"/>
+  </symbol>
+  <!-- 2 : la tablette avec un visage -->
+  <symbol id="m-buddy" viewBox="0 0 64 64">
+    <rect x="6" y="8" width="52" height="48" rx="8" fill="#b07a1c"/>
+    <rect x="12" y="14" width="40" height="36" rx="3" fill="#103a32"/>
+    <circle cx="24" cy="27" r="3.4" fill="#f4f6f0"/>
+    <circle cx="40" cy="27" r="3.4" fill="#f4f6f0"/>
+    <path d="M26 35q6 5 12 0" fill="none" stroke="#f4f6f0" stroke-width="2.6" stroke-linecap="round"/>
+    <rect x="18" y="43" width="28" height="2.6" rx="1.3" fill="#e0b25a"/>
+  </symbol>
+  <!-- 3 : l'arcade actuelle -->
+  <symbol id="m-arc" viewBox="0 0 64 64">
+    <rect x="4" y="10" width="56" height="6" fill="#b07a1c"/>
+    <path d="M4 16h56v38H4z" fill="#1f6b5c"/>
+    <path d="M10 54V34a8 8 0 0 1 16 0v20zM38 54V34a8 8 0 0 1 16 0v20z" fill="#f4f6f0"/>
+  </symbol>
+</svg>
+
+<div class="sep"><b>1. La marque.</b> Ce qui manque le plus à C par rapport aux sites de référence : un signe qui revient partout. Trois pistes.</div>
+<div class="wrap">
+  <div class="marks">
+    <figure>
+      <div class="lock brand"><svg><use href="#m-tab"/></svg>tabularium</div>
+      <div class="dark brand"><svg><use href="#m-tab"/></svg>tabularium</div>
+      <figcaption><b>La tablette de cire</b>Une tabula : trois lignes, une par hôte, celle en bronze demande de l'attention. Sobre, lisible en 16 px.</figcaption>
+    </figure>
+    <figure>
+      <div class="lock brand"><svg><use href="#m-buddy"/></svg>tabularium</div>
+      <div class="dark brand"><svg><use href="#m-buddy"/></svg>tabularium</div>
+      <figcaption><b>La tablette, en personnage</b>La même, avec un visage. Elle peut changer d'humeur dans la doc : contente, perplexe devant un <span class="mono">?</span>. Utilisée dans les pages ci-dessous.</figcaption>
+    </figure>
+    <figure>
+      <div class="lock brand"><svg><use href="#m-arc"/></svg>tabularium</div>
+      <div class="dark brand"><svg><use href="#m-arc"/></svg>tabularium</div>
+      <figcaption><b>L'arcade</b>Le logo actuel, recoloré. Dit « le bâtiment », pas « ce que fait l'outil ».</figcaption>
+    </figure>
+  </div>
+</div>
+
+<div class="sep"><b>2. L'accueil.</b> Le produit montré en train de répondre, la commande d'essai à copier, des bandes de couleur.</div>
+<div class="hero"><div class="wrap">
+  <nav><span class="brand"><svg><use href="#m-buddy"/></svg>tabularium</span><a href="#">Démarrer</a><a href="#">Guides</a><a href="#">Référence</a><a href="#">GitHub</a><a href="#">EN</a></nav>
+  <div class="top">
+    <div>
+      <h1>Sachez ce qui tourne sur votre parc NixOS.</h1>
+      <p class="lead">Et s'il faut mettre à jour maintenant. Sans agent sur les hôtes, sans serveur, sans base de données.</p>
+      <div class="try"><code>nix run github:gfriloux/tabularium -- status</code><button type="button">Copier</button></div>
+      <p class="sub">À lancer depuis le checkout de votre flake. <span class="mono">x86_64-linux</span>.</p>
+    </div>
+    <div class="term mono">
+      <div class="bar"><span>$ tabularium urgent</span><span>exemple</span></div>
+      <div class="body">
+        <table>
+          <tr><th>host</th><th>urgent</th><th>exploited, no fix</th><th>scan</th></tr>
+          <tr><td>skitarii</td><td>0</td><td>0</td><td>2026-12-24</td></tr>
+          <tr><td>magos</td><td><span class="u">2</span></td><td>0</td><td>2026-12-24</td></tr>
+          <tr><td>servitor</td><td><span class="q">?</span></td><td><span class="q">?</span></td><td>never</td></tr>
+        </table>
+        <div class="exit">code de sortie : 10, quelque chose est urgent</div>
+      </div>
+      <svg class="buddy" viewBox="0 0 64 64"><use href="#m-buddy"/></svg>
+    </div>
+  </div>
+</div></div>
+
+<div class="steps"><div class="wrap">
+  <h2>Trois gestes pour y arriver</h2>
+  <ol>
+    <li><h3>Enregistrez un déploiement</h3><p>Mettez <code>tabularium record</code> devant votre commande habituelle.</p><pre>tabularium record skitarii -- deploy .#skitarii</pre><small>Votre déploiement, plus environ 2 min</small></li>
+    <li><h3>Scannez l'hôte</h3><p>Ce qui est déployé, <code>main</code>, et <code>main</code> mis à jour sont comparés.</p><pre>tabularium cve skitarii</pre><small>Des minutes : la seule étape lente</small></li>
+    <li><h3>Demandez si c'est urgent</h3><p>Le code de sortie répond pour vos scripts.</p><pre>tabularium urgent</pre><small>Quelques secondes, à relancer à volonté</small></li>
+  </ol>
+</div></div>
+
+<div class="read"><div class="wrap"><div class="in">
+  <div><h2>Un tableau qui ne devine jamais</h2><p>Ce que tabularium ne sait pas, il l'écrit. Trois cellules à connaître avant de lire votre premier relevé.</p></div>
+  <dl>
+    <dt>?</dt><dd>Inconnu. Jamais un 0 deviné.</dd>
+    <dt>stale</dt><dd>L'export est plus vieux que le dernier déploiement.</dd>
+    <dt>never</dt><dd>Aucun déploiement enregistré, ou aucun scan.</dd>
+  </dl>
+</div></div></div>
+
+<div class="wrap"><div class="ways">
+  <a href="#"><h3>Démarrer</h3><p>Cinq étapes, de l'installation à votre première CVE écartée.</p></a>
+  <a href="#"><h3>Guides</h3><p>Exposition, images de conteneurs, exceptions.</p></a>
+  <a href="#"><h3>Référence</h3><p>Chaque commande, ses codes de sortie, le store.</p></a>
+</div></div>
+
+<div class="sep"><b>3. Une étape du parcours.</b> Rail avec durées, case à cocher en fin d'étape, le « pourquoi » en marge avec le personnage.</div>
+<div class="light"><div class="wrap">
+  <nav><span class="brand"><svg><use href="#m-buddy"/></svg>tabularium</span><a class="here" href="#">Démarrer</a><a href="#">Guides</a><a href="#">Référence</a><a href="#">GitHub</a><a href="#">EN</a></nav>
+  <div class="guide">
+    <ol class="rail">
+      <li class="done">Installer<small>1 min</small></li>
+      <li class="here">Enregistrer un déploiement<small>votre déploiement + 2 min</small></li>
+      <li>Scanner l'hôte<small>des minutes</small></li>
+      <li>Lire le résultat<small>2 min</small></li>
+      <li>Écarter une CVE<small>facultatif</small></li>
+    </ol>
+    <article>
+      <h2>Enregistrer un déploiement</h2>
+      <p class="meta">Étape 2 sur 5. Il vous faut un arbre git sans modification.</p>
+      <p>Mettez <code>tabularium record &lt;host&gt; --</code> devant la commande de déploiement :</p>
+      <pre>tabularium record skitarii -- deploy .#skitarii</pre>
+      <p>Votre commande garde le terminal : les invites sudo fonctionnent comme avant. Si elle échoue, rien n'est écrit.</p>
+      <h4>Si ça refuse</h4>
+      <p>Code 2 : l'arbre est modifié. Commitez, ou ajoutez <code>--allow-dirty</code> pour l'enregistrer comme tel.</p>
+      <div class="check"><input type="checkbox" id="ok"><label for="ok"><b>C'est bon quand</b> <code>tabularium last skitarii</code> affiche un commit et une date.</label></div>
+      <a class="go" href="#">Étape 3 : scanner l'hôte</a>
+    </article>
+    <aside class="why">
+      <svg viewBox="0 0 64 64"><use href="#m-buddy"/></svg>
+      <p><b>Pourquoi refuser un arbre modifié ?</b> Un enregistrement nomme un commit. Si l'arbre en diffère, la note serait fausse.</p>
+      <p><b>Deux minutes de plus.</b> Le SBOM est construit juste après, tant que le système est dans le store local. <code>--no-sbom</code> le saute.</p>
+    </aside>
+  </div>
+</div></div>
+
+<div class="sep"><b>4. Une page de référence.</b> Le test difficile : dense, mais lisible. La question d'abord, trois faits en bandeau, puis les tableaux.</div>
+<div class="light"><div class="wrap">
+  <nav><span class="brand"><svg><use href="#m-buddy"/></svg>tabularium</span><a href="#">Démarrer</a><a href="#">Guides</a><a class="here" href="#">Référence</a><a href="#">GitHub</a><a href="#">EN</a></nav>
+  <div class="ref">
+    <ul class="cmds">
+      <li class="g">Commandes</li>
+      <li class="mono">record</li><li class="mono">last</li><li class="mono">freshness</li><li class="mono">sbom</li><li class="mono">cve</li>
+      <li class="mono here">urgent</li><li class="mono">status</li><li class="mono">except</li><li class="mono">web</li>
+      <li class="g">Le store</li>
+      <li>Où sont les fichiers</li><li>Quoi sauvegarder</li>
+    </ul>
+    <article>
+      <h2 class="mono">urgent</h2>
+      <p class="q">Une mise à jour est-elle urgente ?</p>
+      <div class="syn mono">tabularium urgent [&lt;host&gt;]</div>
+      <div class="facts">
+        <div><b>Durée</b>Quelques secondes</div>
+        <div><b>Réseau</b>Un téléchargement public (CISA KEV), en cache 24 h</div>
+        <div><b>Lit</b>Les exports de <span class="mono">cve</span>, jamais <span class="mono">nix</span></div>
+      </div>
+      <p>Une CVE est urgente quand elle est listée dans KEV, ou quand sa sévérité est d'au moins 9 et que le paquet est exposé, et qu'un déploiement ou une mise à jour la corrige.</p>
+      <h4>Codes de sortie</h4>
+      <table>
+        <tr><th>Code</th><th>Sens</th></tr>
+        <tr><td>0</td><td>Rien d'urgent</td></tr>
+        <tr><td>10</td><td>Quelque chose est urgent</td></tr>
+        <tr><td>11</td><td>Quelque chose est inconnu : pas de catalogue KEV, un hôte non couvert, un fichier d'exceptions illisible</td></tr>
+        <tr><td>64</td><td>Mauvais usage</td></tr>
+        <tr><td>1</td><td>Aucun enregistrement</td></tr>
+      </table>
+    </article>
+  </div>
+</div></div>
+</body>
+</html>
