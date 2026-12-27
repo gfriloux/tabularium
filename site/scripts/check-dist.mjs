@@ -93,6 +93,25 @@ for (const page of expected) {
   if (!target(page)) fail(null, `missing page ${page}`);
 }
 
+// Every page: the two header buttons that need JavaScript (search, theme)
+// ship hidden, so neither shows when it cannot work; and the inline script
+// that applies a chosen theme comes before the first stylesheet, so the page
+// never paints in the other theme first.
+for (const page of expected) {
+  const file = target(page);
+  if (!file) continue;
+  const html = readFileSync(file, 'utf8');
+  for (const [name, mark] of [['search', 'data-search-open'], ['theme', 'data-theme-toggle']]) {
+    const buttons = html.match(new RegExp(`<button\\b[^>]*\\s${mark}[^>]*>`, 'g')) || [];
+    if (buttons.length !== 1) fail(file, `header: ${buttons.length} ${name} buttons, expected 1`);
+    for (const button of buttons) if (!/\shidden(\s|=|>)/.test(button)) fail(file, `header: the ${name} button ships without hidden`);
+  }
+  const early = html.indexOf("localStorage.getItem('tabularium:theme')");
+  const sheet = html.search(/<link\b[^>]*rel="stylesheet"|<style\b/);
+  if (early < 0) fail(file, 'theme: no inline script applies the chosen theme');
+  else if (sheet >= 0 && early > sheet) fail(file, 'theme: the inline script comes after a stylesheet');
+}
+
 // The home pages: the terminal shows the real headers of `tabularium urgent`
 // (tests/urgent.nix) and says it is an example; the tagline and the question
 // table come from home.json.
@@ -216,6 +235,8 @@ for (const [from, to] of redirects) {
   if (!canonical || canonical[1] !== `${site}${to}`) fail(file, `redirect: canonical ${canonical ? canonical[1] : 'missing'}, expected ${site}${to}`);
   if (!new RegExp(`<a\\b[^>]*href="${to}"`).test(html)) fail(file, `redirect: no visible link to ${to}`);
   if (/data-pagefind-body/.test(html)) fail(file, 'redirect: marked for the search index');
+  // The page shows for an instant: in the chosen theme, as the others.
+  if (!html.includes("localStorage.getItem('tabularium:theme')")) fail(file, 'redirect: no inline script applies the chosen theme');
   if (!target(to)) fail(file, `redirect: ${to} is not a page`);
 }
 

@@ -4,6 +4,7 @@
 // canonical link tells search engines where the page lives now. No header,
 // no search: the page is not in the Pagefind index (no data-pagefind-body).
 import '../styles/fonts.css';
+import ThemeEarly from '../components/ThemeEarly.astro';
 import '../styles/tokens.css';
 import '../styles/base.css';
 import Mark from '../components/Mark.astro';
@@ -24,6 +25,7 @@ const canonical = new URL(to, Astro.site).href;
 <html lang={locale}>
   <head>
     <meta charset="utf-8" />
+    <ThemeEarly />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{t(locale, 'moved')} | tabularium</title>
     <meta http-equiv="refresh" content={`0; url=${to}`} />

@@ -85,6 +85,7 @@ Markdown, jamais `site/src/content/docs` ni `site/src/generated` (écrits par
 | Déclarer une nouvelle page | `sources` dans `site/scripts/sync.mjs` (une étape : un nouveau fichier dans `docs/start/` suffit) |
 | Traduire une page | le fichier du même nom sous `docs/fr/` ; sans lui, la page anglaise est servie sous `/fr/` avec un avertissement |
 | Rediriger une ancienne URL | `moved` dans `site/scripts/sync.mjs` |
+| Changer une couleur | `site/src/styles/tokens.css`, valeurs claires et sombres ; `npm test` vérifie le contraste des deux thèmes |
 
 ```fish
 cd site

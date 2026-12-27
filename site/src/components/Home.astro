@@ -161,7 +161,7 @@ export: &lt;path&gt;
      width (the seven real columns need it). */
   .hero {
     background: var(--deep);
-    color: var(--paper);
+    color: var(--on-dark);
     padding: 2.5rem 0 4rem;
   }
 
@@ -266,7 +266,7 @@ export: &lt;path&gt;
 
   :is(.gestures, .cells) p code,
   .cells dd code {
-    background: #e2e6dc;
+    background: var(--tint);
     padding: 0.1em 0.35em;
     border-radius: 3px;
     font-size: 0.9em;
@@ -275,8 +275,8 @@ export: &lt;path&gt;
   .gestures pre {
     margin: auto 0 0;
     padding: 0.8rem 1rem;
-    background: var(--deeper);
-    color: var(--paper);
+    background: var(--well);
+    color: var(--on-dark);
     border-radius: 6px;
     font-size: 14px;
     white-space: pre-wrap;

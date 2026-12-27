@@ -1,0 +1,14 @@
+---
+// For the <head> of every page, before any stylesheet. A theme chosen with
+// the header's button (scripts/theme.js, same storage key) applies before the
+// first paint. Kept inline: an external script would paint the other theme
+// first. Without JavaScript the page follows the system.
+---
+
+<meta name="color-scheme" content="light dark" />
+<script is:inline>
+  try {
+    var theme = localStorage.getItem('tabularium:theme');
+    if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+  } catch (e) {}
+</script>
