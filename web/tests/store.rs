@@ -270,3 +270,14 @@ fn urgency_reads_the_exception_fields_and_defaults_without_them() {
     let old = &u.hosts["clochette"];
     assert!(old.excepted.is_empty() && !old.exceptions.unreadable && old.exceptions.next_review.is_none());
 }
+
+#[test]
+fn a_plus_in_a_directory_name_is_shown_as_a_slash() {
+    let f = Fixture::new();
+    f.record("github.com+o+web", "skitarii", "20261107T213427Z", C, S);
+    f.record("nixos", "skitarii", "20261107T213427Z", C, S);
+    let s = load(f.store());
+    let names: Vec<&str> = s.repos.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, ["github.com/o/web", "nixos"]);
+    assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+}

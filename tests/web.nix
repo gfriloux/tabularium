@@ -239,6 +239,23 @@ in {
     same clochette 11 '?'
   '';
 
+  # A remote gives the store key github.com/o/web: directory github.com+o+web, shown with slashes.
+  web_store_key = mkWeb "web-store-key" ''
+    git remote add origin git@github.com:o/web.git
+    st=$TABULARIUM_STORE/github.com+o+web
+    rec skitarii 20261107T213427Z ${C} ${S}
+    cvex skitarii 20261108T102706Z "$main" ${S} ${pkgs.lib.escapeShellArg deploy6}
+    export TABULARIUM_NOW=20261109T130000Z
+    tabularium status >status
+    grep -Eq '^skitarii .* 6 \(5 triage, 1 patch\) ' status
+    tabularium web --out $TMPDIR/site >/dev/null
+    grep -q '<h2>github.com/o/web</h2>' $TMPDIR/site/index.html
+    if grep -q 'github.com+o+web' $TMPDIR/site/index.html; then exit 1; fi
+    link=$(grep -o 'href="host/[^"]*skitarii.html"' $TMPDIR/site/index.html | head -1 | sed 's/^href="//; s/"$//')
+    test "$link" = host/github.com_o_web/skitarii.html
+    grep -q 'github.com/o/web' "$TMPDIR/site/$link"
+  '';
+
   web_usage = mkWeb "web-usage" ''
     set +e
     tabularium web extra 2>err
