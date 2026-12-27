@@ -203,4 +203,130 @@ in {
     tabularium except skitarii CVE-2026-1 --not-affected component_not_present >/dev/null
     jq -e '."@id" | test("/vex/github.com/o/web/skitarii$")' $st/vex/skitarii.openvex.json
   '';
+
+  # The old directory (named after the checkout) while the key is another: every store command refuses, nothing is moved.
+  store_key_old_store = mk "store-key-old-store" ''
+    tabularium record clochette --no-sbom -- true
+    [ -d "$TABULARIUM_STORE/nixos/deployments/clochette" ]
+    git remote add origin git@github.com:o/web.git
+    from=$TABULARIUM_STORE/nixos
+    to=$TABULARIUM_STORE/github.com+o+web
+    want=$(printf '%s\n' 'tabularium: the store of this repository moved' "  from: $from" "  to:   $to" "  run:  mv $from $to")
+    rc=0
+    tabularium last clochette >out 2>err || rc=$?
+    [ "$rc" = 1 ]
+    [ ! -s out ]
+    [ "$(cat err)" = "$want" ]
+    # the wrapped command of record is not run, nothing is recorded
+    rc=0
+    tabularium record clochette --no-sbom -- touch "$TMPDIR/ran" >out 2>err || rc=$?
+    [ "$rc" = 1 ]
+    [ ! -e "$TMPDIR/ran" ]
+    [ "$(cat err)" = "$want" ]
+    [ ! -e "$to" ]
+    # every other store command, before its own usage checks
+    for args in "freshness" "freshness extra" "sbom clochette" "cve clochette" "status" "urgent" "except clochette --list" "notify --test"; do
+      rc=0
+      tabularium $args >out 2>err || rc=$?
+      [ "$rc" = 1 ]
+      [ "$(head -n 1 err)" = 'tabularium: the store of this repository moved' ]
+    done
+    # a notify --test with an explicit file reads nothing of the store
+    echo '{"channels":[{"name":"m","type":"mail","to":["a@example.org"],"from":"t@example.org"}]}' >$TMPDIR/notify.json
+    TABULARIUM_NOTIFY=$TMPDIR/notify.json tabularium notify --test m >out 2>err
+    grep -Eq '^m +mail +delivered$' out
+    # usage errors of the dispatch stay usage errors
+    rc=0
+    tabularium bogus >out 2>err || rc=$?
+    [ "$rc" = 64 ]
+    rc=0
+    tabularium >out 2>err || rc=$?
+    [ "$rc" = 64 ]
+    # the site reads the whole root: not refused (tabularium-web is not in this test's PATH)
+    tabularium web --out "$TMPDIR/site" >out 2>err || true
+    absent moved err
+    # after the printed mv: it works
+    mv "$from" "$to"
+    tabularium last clochette | grep -q "$(git rev-parse HEAD)"
+    rc=0
+    tabularium freshness extra >out 2>err || rc=$?
+    [ "$rc" = 64 ]
+  '';
+
+  store_key_old_store_both = mk "store-key-old-store-both" ''
+    tabularium record clochette --no-sbom -- true
+    git remote add origin git@github.com:o/web.git
+    # the new directory exists beside the old one
+    mkdir -p "$TABULARIUM_STORE/github.com+o+web/deployments"
+    rc=0
+    tabularium last clochette >out 2>err || rc=$?
+    [ "$rc" = 1 ]
+    from=$TABULARIUM_STORE/nixos
+    to=$TABULARIUM_STORE/github.com+o+web
+    want=$(printf '%s\n' 'tabularium: the store of this repository moved' "  from: $from" "  to:   $to" '  merge the first into the second by hand, then remove it')
+    [ "$(cat err)" = "$want" ]
+  '';
+
+  store_key_old_store_quoted = mk "store-key-old-store-quoted" ''
+    export TABULARIUM_STORE="$TMPDIR/my store"
+    tabularium record clochette --no-sbom -- true
+    git remote add origin git@github.com:o/web.git
+    rc=0
+    tabularium last clochette >out 2>err || rc=$?
+    [ "$rc" = 1 ]
+    [ "$(sed -n 2p err)" = "  from: $TABULARIUM_STORE/nixos" ]
+    [ "$(sed -n 4p err)" = "  run:  mv '$TABULARIUM_STORE/nixos' '$TABULARIUM_STORE/github.com+o+web'" ]
+    # the printed command does what it says
+    eval "$(sed -n 4p err | sed 's/^  run:  //')"
+    tabularium last clochette | grep -q "$(git rev-parse HEAD)"
+  '';
+
+  store_key_old_store_none = mk "store-key-old-store-none" ''
+    git remote add origin git@github.com:o/web.git
+    # another repository of the same directory name: its commit is unknown here
+    mkdir -p "$TABULARIUM_STORE/nixos/deployments/clochette"
+    jq -n '{predicate: {gitCommit: "0000000000000000000000000000000000000000"}}' >"$TABULARIUM_STORE/nixos/deployments/clochette/20261101T000000Z.json"
+    rc=0
+    tabularium last clochette >out 2>err || rc=$?
+    [ "$rc" = 1 ]
+    [ "$(cat err)" = 'tabularium: no deployment recorded for clochette' ]
+    # not a record: no JSON, no commit, a commit that is not 40 hex, not an object
+    for body in '{' '{"predicate":{}}' '{"predicate":{"gitCommit":"abc"}}' '{"predicate":{"gitCommit":["x"]}}' '[1]' 'null'; do
+      printf '%s' "$body" >"$TABULARIUM_STORE/nixos/deployments/clochette/20261101T000000Z.json"
+      rc=0
+      tabularium last clochette >out 2>err || rc=$?
+      [ "$rc" = 1 ]
+      [ "$(cat err)" = 'tabularium: no deployment recorded for clochette' ]
+    done
+    # no deployments at all
+    rm -rf "$TABULARIUM_STORE/nixos/deployments"
+    mkdir -p "$TABULARIUM_STORE/nixos/cve"
+    rc=0
+    tabularium last clochette >out 2>err || rc=$?
+    [ "$rc" = 1 ]
+    [ "$(cat err)" = 'tabularium: no deployment recorded for clochette' ]
+    # the command went on: a record under the new key works
+    tabularium record clochette --no-sbom -- true
+    [ -d "$TABULARIUM_STORE/github.com+o+web/deployments/clochette" ]
+  '';
+
+  store_key_old_store_samekey = mk "store-key-old-store-samekey" ''
+    # no remote: the key is the directory name, there is no old store
+    tabularium record clochette --no-sbom -- true
+    tabularium last clochette | grep -q "$(git rev-parse HEAD)"
+  '';
+
+  store_key_old_store_worktree = mk "store-key-old-store-worktree" ''
+    tabularium record clochette --no-sbom -- true
+    git worktree add -q ../wt
+    mkdir -p "$TABULARIUM_STORE/wt"
+    cp -r "$TABULARIUM_STORE/nixos/deployments" "$TABULARIUM_STORE/wt/deployments"
+    cd ../wt
+    # no origin: the key is the main checkout's (nixos), the old directory is the worktree's name
+    rc=0
+    tabularium last clochette >out 2>err || rc=$?
+    [ "$rc" = 1 ]
+    [ "$(sed -n 2p err)" = "  from: $TABULARIUM_STORE/wt" ]
+    [ "$(sed -n 3p err)" = "  to:   $TABULARIUM_STORE/nixos" ]
+  '';
 }

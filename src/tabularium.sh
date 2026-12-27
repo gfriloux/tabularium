@@ -103,10 +103,48 @@ repo_key() {
 # need_key: computes the key in this shell (a failure in $(store) would only leave the subshell) and stops the run on none.
 need_key() {
   [ -n "$REPO_KEY" ] || REPO_KEY=$(repo_key) || exit 1
+  old_store_check
 }
 
 store() {
   printf '%s/%s' "${TABULARIUM_STORE:-$HOME/.tabularium}" "${REPO_KEY//\//+}"
+}
+
+# quote_path <path>: the path as a shell reads it back, in single quotes only when it needs them.
+quote_path() {
+  if [[ $1 =~ ^[A-Za-z0-9_./+-]+$ ]]; then
+    printf '%s' "$1"
+  else
+    printf "'%s'" "${1//\'/\'\\\'\'}"
+  fi
+}
+
+# old_store_check: stops the run (exit 1) while the store of this repository still sits under the checkout's name.
+# That directory counts only when its newest record names a commit this clone has; anything else is another repository's.
+old_store_check() {
+  local root old new top file commit
+  root=${TABULARIUM_STORE:-$HOME/.tabularium}
+  top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
+  old=$root/$(basename "$top")
+  new=$(store)
+  [ "$old" != "$new" ] || return 0
+  [ -d "$old/deployments" ] || return 0
+  file=$(find "$old/deployments" -mindepth 2 -maxdepth 2 -type f -name '*.json' -printf '%f\t%p\n' 2>/dev/null | sort | tail -n 1 | cut -f2-) || file=""
+  [ -n "$file" ] || return 0
+  commit=$(jq -r '.predicate.gitCommit // empty | strings' "$file" 2>/dev/null) || return 0
+  [[ $commit =~ ^[0-9a-f]{40}$ ]] || return 0
+  git cat-file -e "$commit^{commit}" 2>/dev/null || return 0
+  {
+    echo "tabularium: the store of this repository moved"
+    echo "  from: $old"
+    echo "  to:   $new"
+    if [ -e "$new" ]; then
+      echo "  merge the first into the second by hand, then remove it"
+    else
+      echo "  run:  mv $(quote_path "$old") $(quote_path "$new")"
+    fi
+  } >&2
+  exit 1
 }
 
 # sha256 (hex) of the NAR of a valid store path.
