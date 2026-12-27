@@ -1,0 +1,47 @@
+---
+import { render } from 'astro:content';
+import Step from '../layouts/Step.astro';
+import Guide from '../layouts/Guide.astro';
+import Reference from '../layouts/Reference.astro';
+import Redirect from '../layouts/Redirect.astro';
+import redirects from '../generated/redirects.json';
+import { href } from '../i18n/ui';
+import { pages, type Page } from '../lib/pages';
+
+export async function getStaticPaths() {
+  const all = await pages();
+  const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+  // An old URL of the site (redirects.json, written by scripts/sync.mjs): a
+  // static page that sends the reader to the new one.
+  const moved = (redirects as [string, string][]).map(([from, to]) => {
+    const page = all.find((p) => href(p.locale, p.path) === to);
+    if (!page) throw new Error(`redirects.json: ${from} goes to ${to}, which is not a page`);
+    if (!from.startsWith(`${base}/`)) throw new Error(`redirects.json: ${from} is outside ${base}/`);
+    return { params: { path: from.slice(base.length + 1).replace(/\/$/, '') }, props: { redirect: { to, page } } };
+  });
+  return [
+    ...all.map((page) => ({
+      params: { path: `${page.locale === 'fr' ? 'fr/' : ''}${page.data.section}/${page.slug}` },
+      props: { page },
+    })),
+    ...moved,
+  ];
+}
+
+const { page, redirect } = Astro.props as { page?: Page; redirect?: { to: string; page: Page } };
+// Guides and the design page share a layout; the reference has its own.
+const headings = page ? (await render(page)).headings : [];
+const section = page?.data.section;
+---
+
+{
+  redirect ? (
+    <Redirect to={redirect.to} page={redirect.page} />
+  ) : section === 'start' ? (
+    <Step page={page!} />
+  ) : section === 'reference' ? (
+    <Reference page={page!} headings={headings} />
+  ) : (
+    <Guide page={page!} headings={headings} />
+  )
+}

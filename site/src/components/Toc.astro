@@ -1,0 +1,91 @@
+---
+// The table of contents of a page: one link per heading of the given depth
+// (`##` by default). Headings named in `mono` (the commands of the commands
+// page) are shown as code.
+import { typo, type Locale } from '../i18n/ui';
+
+interface Heading {
+  depth: number;
+  slug: string;
+  text: string;
+}
+interface Props {
+  headings: Heading[];
+  depth?: number;
+  locale: Locale;
+  mono?: string[];
+  label?: string;
+  // The headings are English (a French page without translation).
+  english?: boolean;
+}
+const { headings, depth = 2, locale, mono = [], label, english = false } = Astro.props;
+const entries = headings.filter((h) => h.depth === depth);
+---
+
+{
+  entries.length > 0 && (
+    <ol class="toc" aria-label={label} data-toc data-pagefind-ignore>
+      {entries.map((h) => (
+        <li>
+          <a href={`#${h.slug}`} data-check="toc" lang={english ? 'en' : undefined}>
+            {mono.includes(h.text) ? <code>{h.text}</code> : english ? h.text : typo(locale, h.text)}
+          </a>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+<style>
+  .toc {
+    list-style: none;
+    margin: 0.35rem 0 0.6rem;
+    padding: 0;
+    border-left: 2px solid var(--rule);
+  }
+
+  a {
+    display: block;
+    margin-left: -2px;
+    padding: 0.28rem 0 0.28rem 0.9rem;
+    border-left: 2px solid transparent;
+    color: var(--ink);
+    text-decoration: none;
+    line-height: 1.35;
+  }
+
+  a:hover {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.18em;
+  }
+
+  a:active,
+  a.is-current {
+    color: var(--verdigris);
+  }
+
+  /* The section being read (set by src/scripts/toc.js): a verdigris rule
+     beside it, and the colour; without the script nothing is marked. */
+  a.is-current {
+    border-left-color: var(--verdigris);
+    font-weight: 600;
+  }
+
+  /* Command names: the mono face says "code", no chip behind it. */
+  .toc code {
+    background: none;
+    padding: 0;
+    font-size: 0.95em;
+  }
+
+  @media (max-width: 859.98px) {
+    a {
+      display: flex;
+      align-items: center;
+      min-height: 44px;
+      padding-top: 0.2rem;
+      padding-bottom: 0.2rem;
+    }
+  }
+</style>

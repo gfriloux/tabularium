@@ -1,0 +1,77 @@
+---
+// An old URL of the site. A meta refresh sends the browser to the new page;
+// the link does it by hand (refresh off, or a reader that ignores it); the
+// canonical link tells search engines where the page lives now. No header,
+// no search: the page is not in the Pagefind index (no data-pagefind-body).
+import '../styles/fonts.css';
+import '../styles/tokens.css';
+import '../styles/base.css';
+import Mark from '../components/Mark.astro';
+import { href, t, typo } from '../i18n/ui';
+import type { Page } from '../lib/pages';
+
+interface Props {
+  to: string;
+  page: Page;
+}
+const { to, page } = Astro.props;
+const locale = page.locale;
+if (!Astro.site) throw new Error('astro.config.mjs declares no site: the canonical link needs it');
+const canonical = new URL(to, Astro.site).href;
+---
+
+<!doctype html>
+<html lang={locale}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{t(locale, 'moved')} | tabularium</title>
+    <meta http-equiv="refresh" content={`0; url=${to}`} />
+    <link rel="canonical" href={canonical} />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href={href('en', 'favicon.svg')} type="image/svg+xml" />
+  </head>
+  <body>
+    <main id="main" class="wrap moved">
+      <a class="brand" href={href(locale, '')}>
+        <Mark size={34} />
+        <span>tabularium</span>
+      </a>
+      <h1>{typo(locale, t(locale, 'moved'))}</h1>
+      <p>{typo(locale, t(locale, 'movedTo'))} <a href={to}>{typo(locale, page.data.title)}</a></p>
+    </main>
+  </body>
+</html>
+
+<style>
+  .moved {
+    width: 100%;
+    padding-top: 3rem;
+    padding-bottom: 3rem;
+  }
+
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-height: 44px;
+    color: var(--ink);
+    font-family: var(--font-title);
+    font-weight: 700;
+    font-size: 1.3rem;
+    letter-spacing: -0.02em;
+    text-decoration: none;
+  }
+
+  h1 {
+    margin: 2rem 0 0.75rem;
+    font-family: var(--font-title);
+    font-size: clamp(1.6rem, 5vw, 2.2rem);
+    line-height: 1.15;
+  }
+
+  p {
+    margin: 0;
+    font-size: 1.1rem;
+  }
+</style>

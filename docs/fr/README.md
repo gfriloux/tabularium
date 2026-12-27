@@ -17,6 +17,7 @@ SBOM, CVE, et si une mise à jour est urgente.
 | Une mise à jour est-elle urgente ? | `tabularium urgent [<host>]` |
 | Où en est le parc ? | `tabularium status [<host>]`, `tabularium web` |
 | Cette CVE ne nous concerne pas, ou peut attendre | `tabularium except <host> <CVE> …` |
+| Qui est prévenu quand ça empire ? | `tabularium urgent --notify`, `tabularium notify --test` |
 
 ## Essayer
 
@@ -36,12 +37,13 @@ La version anglaise fait référence : une page française peut avoir du retard.
 
 | Page | Contenu |
 |---|---|
-| [getting-started.md](getting-started.md) | Installation, premier enregistrement, la routine après un déploiement |
+| [start/1-install.md](start/1-install.md) | Commencer ici : cinq étapes, de l'installation à une première réponse, puis écarter une CVE |
 | [commands.md](commands.md) | Chaque commande : arguments, sortie, codes de sortie, usage du réseau |
 | [store.md](store.md) | Le store : arborescence, formats, quoi sauvegarder, quoi supprimer |
 | [exposure.md](exposure.md) | Quels paquets comptent comme exposés, comment le corriger (module NixOS) |
 | [images.md](images.md) | Images de conteneurs : ce qui est scanné, caches, coût |
 | [exceptions.md](exceptions.md) | Exceptions sur une CVE (OpenVEX) |
+| [notify.md](notify.md) | Changements depuis le lancement précédent, notifications (mail, webhook, commande) |
 | [../design.md](../design.md) | Intention, principes, décisions, ordre de livraison (en anglais) |
 
 ## Formats
@@ -64,12 +66,33 @@ nix flake check
 Lance les sceaux de pureté (`nix`, `gitleaks`, `markdown`) et une dérivation
 par test de `tests/`.
 
-Le site de documentation (Astro Starlight, `site/`) est généré depuis
-`README.md`, `docs/*.md` et `docs/fr/*.md` : on édite le Markdown, jamais
-`site/src/content/docs`.
+### Site de documentation
+
+Astro, avec nos propres gabarits, dans `site/`. Généré depuis `README.md`,
+`docs/**/*.md` et leurs versions françaises dans `docs/fr/` : on édite le
+Markdown, jamais `site/src/content/docs` ni `site/src/generated` (écrits par
+`site/scripts/sync.mjs`).
+
+| Gabarit | Pages | Source |
+|---|---|---|
+| Accueil | `/`, `/fr/` | le premier paragraphe et le tableau des questions de ce fichier ; le reste dans `site/src/i18n/ui.ts` |
+| Étape | `/start/<slug>/` | `docs/start/<n>-<slug>.md` (front matter `time`, `needs` ; `> [!TIP]` c'est bon quand, `> [!NOTE]` note de marge) |
+| Guide | `/guides/<slug>/`, `/project/design/` | `docs/<slug>.md` |
+| Référence | `/reference/commands/`, `/reference/store/` | `docs/commands.md`, `docs/store.md` |
+
+| Tâche | Où |
+|---|---|
+| Déclarer une nouvelle page | `sources` dans `site/scripts/sync.mjs` (une étape : un nouveau fichier dans `docs/start/` suffit) |
+| Traduire une page | le fichier du même nom sous `docs/fr/` ; sans lui, la page anglaise est servie sous `/fr/` avec un avertissement |
+| Rediriger une ancienne URL | `moved` dans `site/scripts/sync.mjs` |
 
 ```fish
 cd site
 npm ci
-npm run dev
+npm test           # tests du script de synchronisation
+npm run build      # sync, astro build, pagefind, check-dist
+npm run preview    # http://localhost:4321/tabularium/
 ```
+
+GitHub Actions le publie à chaque push sur `main` qui touche les pages
+(`.github/workflows/docs.yml`).

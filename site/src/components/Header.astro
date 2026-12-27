@@ -1,0 +1,326 @@
+---
+import Mark from './Mark.astro';
+import { github, href, t, typo, type Locale } from '../i18n/ui';
+import { first } from '../lib/pages';
+
+interface Props {
+  locale: Locale;
+  path: string;
+  tone?: 'light' | 'deep';
+}
+const { locale, path, tone = 'light' } = Astro.props;
+const other: Locale = locale === 'fr' ? 'en' : 'fr';
+const section = path.split('/')[0];
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+const items = [
+  { key: 'start', section: 'start', to: await first(locale, 'start') },
+  { key: 'guides', section: 'guides', to: await first(locale, 'guides') },
+  { key: 'reference', section: 'reference', to: 'reference/commands/' },
+] as const;
+---
+
+<header class:list={['site', tone]}>
+  <div class="wrap bar">
+    <a class="brand" href={href(locale, '')} aria-label={t(locale, 'home')}>
+      <Mark size={34} />
+      <span aria-hidden="true">tabularium</span>
+    </a>
+    <nav aria-label={t(locale, 'navLabel')}>
+      <ul>
+        {
+          items.map((item) => (
+            <li>
+              <a href={href(locale, item.to)} aria-current={section === item.section ? 'page' : undefined}>
+                {t(locale, item.key)}
+              </a>
+            </li>
+          ))
+        }
+        <li><a href={github}>{t(locale, 'github')}</a></li>
+        <li>
+          <a href={href(other, path)} hreflang={other} lang={other} aria-label={t(locale, 'otherName')}>
+            {t(locale, 'otherCode')}
+          </a>
+        </li>
+      </ul>
+    </nav>
+    <!-- Search needs JavaScript and the Pagefind index: the button stays
+         hidden until the script runs, so it never shows when it cannot work. -->
+    <button type="button" class="find" hidden aria-haspopup="dialog" aria-controls="search" data-search-open>
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+        <circle cx="6.75" cy="6.75" r="4.75" fill="none" stroke="currentColor" stroke-width="1.75"></circle>
+        <path d="M10.3 10.3 14.5 14.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"></path>
+      </svg>
+      {t(locale, 'search')}
+    </button>
+  </div>
+  <dialog
+    id="search"
+    class="search"
+    aria-labelledby="search-name"
+    data-bundle={`${base}/pagefind/`}
+    data-base={`${base}/`}
+    data-loading={typo(locale, t(locale, 'searchLoading'))}
+    data-failed={typo(locale, t(locale, 'searchFailed'))}
+  >
+    <div class="search-head">
+      <label id="search-name" class="search-name">{typo(locale, t(locale, 'searchName'))}</label>
+      <button type="button" class="close" data-search-close>{t(locale, 'searchClose')}</button>
+    </div>
+    <p class="search-status" role="status" aria-live="polite"></p>
+    <div id="search-ui"></div>
+  </dialog>
+</header>
+
+<script>
+  import '../scripts/search.js';
+</script>
+
+<style>
+  .site.light {
+    background: var(--paper);
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .site.deep {
+    background: var(--deep);
+    color: var(--paper);
+  }
+
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 2rem;
+    padding-top: 0.9rem;
+    padding-bottom: 0.9rem;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin-right: auto;
+    padding: 0.2rem 0;
+    font-family: var(--font-title);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    font-size: 1.3rem;
+    line-height: 1;
+    color: inherit;
+    text-decoration: none;
+  }
+
+  ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1.6rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 15px;
+  }
+
+  nav a {
+    display: inline-block;
+    padding: 0.6rem 0;
+    color: var(--ink);
+    text-decoration: none;
+  }
+
+  nav a:hover {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+  }
+
+  nav a[aria-current='page'] {
+    color: var(--verdigris);
+    font-weight: 600;
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+  }
+
+  .deep nav a {
+    color: var(--pale);
+  }
+
+  .deep nav a[aria-current='page'] {
+    color: var(--paper);
+    text-decoration-color: var(--bronze);
+  }
+
+  .deep :focus-visible {
+    outline-color: var(--bronze);
+  }
+
+  .find {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-height: 40px;
+    padding: 0.3rem 0.8rem;
+    border: 1px solid var(--mute);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--ink);
+    font: 15px var(--font-text);
+  }
+
+  .find:hover {
+    border-color: var(--verdigris);
+    color: var(--verdigris);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
+  .find:active {
+    background: var(--sand);
+  }
+
+  .deep .find {
+    border-color: var(--pale);
+    color: var(--pale);
+  }
+
+  .deep .find:hover {
+    border-color: var(--paper);
+    color: var(--paper);
+  }
+
+  .deep .find:active {
+    background: var(--deeper);
+  }
+
+  /* The dialog sits in the top layer: its own light colours whatever the
+     header's tone. Pagefind's default UI, on the site's tokens. */
+  .search {
+    width: min(44rem, calc(100vw - 2rem));
+    max-height: calc(100dvh - 4rem);
+    margin: 2rem auto auto;
+    padding: 1.1rem 1.25rem 1.25rem;
+    border: 1px solid var(--rule);
+    border-top: 4px solid var(--bronze-deep);
+    border-radius: 6px;
+    background: var(--paper);
+    color: var(--ink);
+    box-shadow: 0 18px 50px rgb(10 38 32 / 0.28);
+    --pagefind-ui-scale: 0.9;
+    --pagefind-ui-primary: var(--verdigris);
+    --pagefind-ui-text: var(--ink);
+    --pagefind-ui-background: var(--paper);
+    --pagefind-ui-border: var(--mute);
+    --pagefind-ui-tag: var(--sand);
+    --pagefind-ui-border-width: 1px;
+    --pagefind-ui-border-radius: 4px;
+    --pagefind-ui-font: var(--font-text);
+  }
+
+  .search::backdrop {
+    background: rgb(10 38 32 / 0.55);
+  }
+
+  .search-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.6rem;
+  }
+
+  .search-name {
+    font-family: var(--font-title);
+    font-weight: 700;
+    font-size: 1.15rem;
+    letter-spacing: -0.01em;
+  }
+
+  .close {
+    min-height: 44px;
+    padding: 0.3rem 0.9rem;
+    border: 1px solid var(--mute);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--ink);
+    font: 15px var(--font-text);
+  }
+
+  .close:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
+  .close:active {
+    background: var(--sand);
+  }
+
+  .search-status:empty {
+    display: none;
+  }
+
+  .search-status {
+    margin: 0 0 0.6rem;
+    color: var(--mute);
+  }
+
+  .search :global(.pagefind-ui__search-input) {
+    font-weight: 400;
+  }
+
+  .search :global(.pagefind-ui__search-input::placeholder) {
+    color: var(--mute);
+    opacity: 1;
+  }
+
+  .search :global(.pagefind-ui__result-link) {
+    color: var(--verdigris);
+  }
+
+  .search :global(.pagefind-ui__result-excerpt),
+  .search :global(.pagefind-ui__message) {
+    color: var(--ink);
+  }
+
+  /* Pagefind marks a section result with an arrow; the indent already says
+     it belongs to the page above. Doubled class: Pagefind's rule weighs more. */
+  .search.search :global(.pagefind-ui__result-nested .pagefind-ui__result-link::before) {
+    content: none;
+  }
+
+  .search :global(mark) {
+    background: var(--sand);
+    color: var(--ink);
+    padding: 0 0.1em;
+  }
+
+  .search :global(:focus-visible) {
+    outline: 3px solid var(--verdigris);
+    outline-offset: 2px;
+  }
+
+  @media (max-width: 600px) {
+    .find {
+      min-height: 44px;
+    }
+
+    .search {
+      margin-top: 1rem;
+      max-height: calc(100dvh - 2rem);
+      padding: 0.9rem 1rem 1rem;
+    }
+
+    .bar {
+      padding-top: 0.75rem;
+      padding-bottom: 0.25rem;
+    }
+
+    nav {
+      flex-basis: 100%;
+      order: 2;
+    }
+
+    ul {
+      gap: 0 1.15rem;
+    }
+  }
+</style>

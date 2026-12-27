@@ -1,0 +1,20 @@
+/* Colour and type tokens of tabularium. Kept apart so that the site generated
+   by `tabularium web` can take them later. Light theme only. */
+:root {
+  --deep: #103a32;
+  --deeper: #0a2620;
+  --line: #2f6b5d;
+  --pale: #c9ebe1;
+  --paper: #f4f6f0;
+  --ink: #18201c;
+  --mute: #57625a;
+  --verdigris: #1f6b5c;
+  --bronze: #e0b25a;
+  --bronze-deep: #8a5a14;
+  --sand: #f1e2bd;
+  --rule: #cfd5ca;
+
+  --font-title: 'Bricolage Grotesque Variable', 'Bricolage Grotesque', system-ui, sans-serif;
+  --font-text: 'Atkinson Hyperlegible Next Variable', 'Atkinson Hyperlegible Next', system-ui, sans-serif;
+  --font-mono: 'Atkinson Hyperlegible Mono Variable', 'Atkinson Hyperlegible Mono', ui-monospace, monospace;
+}

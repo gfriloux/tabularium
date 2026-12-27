@@ -1,0 +1,159 @@
+---
+// Left column of the guide, reference and project pages: the pages of the
+// section and, under the current one, its `##` sections. From 860px it is
+// always open (the summary is hidden); below, it is a "Contents" disclosure
+// above the text, closed by a script and open when JavaScript is off.
+import Toc from './Toc.astro';
+import { docCopy, href, typo, type Locale } from '../i18n/ui';
+import { pages, type Page } from '../lib/pages';
+
+interface Heading {
+  depth: number;
+  slug: string;
+  text: string;
+}
+interface Props {
+  page: Page;
+  headings: Heading[];
+  mono?: string[];
+}
+const { page, headings, mono = [] } = Astro.props;
+const locale: Locale = page.locale;
+const c = docCopy[locale];
+const section = page.data.section as keyof typeof c.pagesLabel;
+const siblings = (await pages()).filter((p) => p.locale === locale && p.data.section === section);
+const fill = (s: string, title: string) => typo(locale, s.replace('{title}', title));
+---
+
+<nav class="contents" aria-label={c.pagesLabel[section]} data-check="pages" data-pagefind-ignore>
+  <details open data-contents>
+    <summary>{c.contents}</summary>
+    <ul>
+      {
+        siblings.map((p) => (
+          <li class:list={{ here: p.slug === page.slug }}>
+            {/* A French page without translation keeps its English title. */}
+            <a href={href(locale, p.path)} aria-current={p.slug === page.slug ? 'page' : undefined} lang={p.data.fallback ? 'en' : undefined}>
+              {p.data.fallback ? p.data.title : typo(locale, p.data.title)}
+            </a>
+            {p.slug === page.slug && (
+              <Toc headings={headings} locale={locale} english={p.data.fallback} mono={mono} label={fill(c.sectionsOf, p.data.title)} />
+            )}
+          </li>
+        ))
+      }
+    </ul>
+  </details>
+</nav>
+<script is:inline>
+  // Closed on a narrow screen before the first paint, so the text comes first.
+  (function () {
+    var d = document.currentScript && document.currentScript.previousElementSibling;
+    var box = d && d.querySelector('[data-contents]');
+    if (box && window.matchMedia('(max-width: 859.98px)').matches) box.open = false;
+  })();
+</script>
+
+<style>
+  .contents {
+    font-size: 15px;
+  }
+
+  details > summary {
+    display: none;
+  }
+
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  li + li {
+    margin-top: 0.15rem;
+  }
+
+  li > a {
+    display: block;
+    padding: 0.3rem 0;
+    color: var(--ink);
+    text-decoration: none;
+    line-height: 1.35;
+  }
+
+  li > a:hover {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.18em;
+  }
+
+  li > a:active,
+  li.here > a {
+    color: var(--verdigris);
+  }
+
+  li.here > a {
+    font-weight: 600;
+  }
+
+  @media (min-width: 860px) {
+    .contents {
+      position: sticky;
+      top: 1.5rem;
+      align-self: start;
+      max-height: calc(100vh - 3rem);
+      overflow-y: auto;
+      /* Room for the focus outline inside the scrolling box. */
+      padding: 4px 4px 4px 6px;
+      margin: -4px -4px -4px -6px;
+      scrollbar-width: thin;
+      scrollbar-color: var(--rule) transparent;
+    }
+  }
+
+  @media (max-width: 859.98px) {
+    .contents {
+      margin: 0 0 1.8rem;
+      border-top: 1px solid var(--rule);
+      border-bottom: 1px solid var(--rule);
+    }
+
+    details > summary {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      min-height: 48px;
+      font-weight: 600;
+      list-style: none;
+    }
+
+    details > summary::-webkit-details-marker {
+      display: none;
+    }
+
+    /* A chevron drawn in CSS: points right when closed, down when open. */
+    details > summary::before {
+      content: '';
+      width: 0.5rem;
+      height: 0.5rem;
+      border: solid var(--ink);
+      border-width: 0 2px 2px 0;
+      transform: rotate(-45deg);
+    }
+
+    details[open] > summary::before {
+      transform: rotate(45deg) translate(-2px, -2px);
+    }
+
+    details[open] > ul {
+      padding-bottom: 0.8rem;
+    }
+
+    li > a {
+      display: flex;
+      align-items: center;
+      min-height: 44px;
+      padding: 0.2rem 0;
+    }
+  }
+</style>

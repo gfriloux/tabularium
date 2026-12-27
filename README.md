@@ -16,6 +16,7 @@ and whether an update is urgent.
 | Is an update urgent? | `tabularium urgent [<host>]` |
 | Where does the fleet stand? | `tabularium status [<host>]`, `tabularium web` |
 | This CVE does not concern us, or can wait | `tabularium except <host> <CVE> …` |
+| Who hears when it gets worse? | `tabularium urgent --notify`, `tabularium notify --test` |
 
 ## Try it
 
@@ -36,12 +37,13 @@ Online: <https://gfriloux.github.io/tabularium/>, in French:
 
 | Page | Content |
 |---|---|
-| [docs/getting-started.md](docs/getting-started.md) | Install, first record, the routine after a deploy |
+| [docs/start/1-install.md](docs/start/1-install.md) | Start here: five steps from install to a first answer, then setting a CVE aside |
 | [docs/commands.md](docs/commands.md) | Every command: arguments, output, exit codes, network use |
 | [docs/store.md](docs/store.md) | The store: layout, formats, what to back up, what to delete |
 | [docs/exposure.md](docs/exposure.md) | Which packages count as exposed, how to correct it (NixOS module) |
 | [docs/images.md](docs/images.md) | Container images: what is scanned, caches, cost |
 | [docs/exceptions.md](docs/exceptions.md) | Exceptions on one CVE (OpenVEX) |
+| [docs/notify.md](docs/notify.md) | Changes since the run before, notifications (mail, webhook, command) |
 | [docs/design.md](docs/design.md) | Intent, principles, decisions, delivery order |
 
 ## Formats
@@ -63,19 +65,32 @@ nix flake check
 Runs the purity seals (`nix`, `gitleaks`, `markdown`) and one derivation per
 test of `tests/`.
 
-The documentation site (Astro Starlight, `site/`) is generated from this file
-and `docs/*.md`: edit the Markdown, never `site/src/content/docs`. A new page
-is declared in `site/scripts/sync.mjs` and in the sidebar of
-`site/astro.config.mjs`.
+### Documentation site
 
-English is the reference. The French version of a page is the file of the same
-name in `docs/fr/` (`docs/fr/README.md` for this one); a page without one is
-served in English, with a notice.
+Astro, our own layouts, in `site/`. Generated from this file, `docs/**/*.md`
+and their French versions in `docs/fr/`: edit the Markdown, never
+`site/src/content/docs` nor `site/src/generated` (written by
+`site/scripts/sync.mjs`).
+
+| Layout | Pages | Source |
+|---|---|---|
+| Home | `/`, `/fr/` | the first paragraph and the question table of this file; the rest in `site/src/i18n/ui.ts` |
+| Step | `/start/<slug>/` | `docs/start/<n>-<slug>.md` (front matter `time`, `needs`; `> [!TIP]` done when, `> [!NOTE]` margin note) |
+| Guide | `/guides/<slug>/`, `/project/design/` | `docs/<slug>.md` |
+| Reference | `/reference/commands/`, `/reference/store/` | `docs/commands.md`, `docs/store.md` |
+
+| Task | Where |
+|---|---|
+| Declare a new page | `sources` in `site/scripts/sync.mjs` (a step: a new file in `docs/start/` is enough) |
+| Translate a page | the file of the same name under `docs/fr/`; without it, the English page is served under `/fr/` with a notice |
+| Redirect an old URL | `moved` in `site/scripts/sync.mjs` |
 
 ```fish
 cd site
 npm ci
-npm run dev
+npm test           # tests of the sync script
+npm run build      # sync, astro build, pagefind, check-dist
+npm run preview    # http://localhost:4321/tabularium/
 ```
 
 GitHub Actions publishes it on every push to `main` that touches the pages

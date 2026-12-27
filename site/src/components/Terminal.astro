@@ -1,0 +1,86 @@
+---
+// Output of a command on the `deeper` background. The bar names the command
+// and, for output that is not captured from a real run, says "example". The
+// body is a focusable scroll region: wide tables scroll inside it, never the
+// page.
+interface Props {
+  command: string;
+  label?: string;
+}
+const { command, label } = Astro.props;
+const id = `term-${command.replace(/[^a-z0-9]+/gi, '-')}`;
+---
+
+<figure class="term" data-check="terminal">
+  <figcaption class="bar" id={id}>
+    <span><span class="prompt" aria-hidden="true">$ </span>{command}</span>
+    {label && <span class="label">{label}</span>}
+  </figcaption>
+  <div class="body" role="region" tabindex="0" aria-labelledby={id}>
+    <slot />
+  </div>
+</figure>
+
+<style>
+  .term {
+    margin: 0;
+    background: var(--deeper);
+    color: var(--paper);
+    border-radius: 10px;
+    font-family: var(--font-mono);
+    font-size: 14.5px;
+    line-height: 1.6;
+  }
+
+  .bar {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.6rem 1.2rem;
+    border-bottom: 1px solid var(--line);
+    color: var(--pale);
+  }
+
+  .label {
+    font-family: var(--font-text);
+  }
+
+  .body {
+    padding: 1.1rem 1.2rem 1.3rem;
+    overflow-x: auto;
+    border-radius: 0 0 10px 10px;
+    scrollbar-color: var(--pale) var(--deeper);
+  }
+
+  .body:focus-visible {
+    outline: 3px solid var(--bronze);
+    outline-offset: -3px;
+  }
+
+  .body :global(table) {
+    border-collapse: collapse;
+  }
+
+  .body :global(th) {
+    text-align: left;
+    font-weight: 400;
+    color: var(--pale);
+    padding: 0 1.6rem 0.4rem 0;
+    white-space: nowrap;
+  }
+
+  .body :global(td) {
+    padding: 0.15rem 1.6rem 0.15rem 0;
+    white-space: nowrap;
+  }
+
+  .body :global(:is(th, td):last-child) {
+    padding-right: 0;
+  }
+
+  .body :global(pre) {
+    margin: 0;
+    font: inherit;
+    white-space: pre;
+  }
+</style>

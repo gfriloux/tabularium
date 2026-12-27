@@ -1,0 +1,101 @@
+---
+// A command to copy. The button needs JavaScript, so it is hidden until the
+// script runs: without it the command stays selectable text.
+import { homeCopy, type Locale } from '../i18n/ui';
+
+interface Props {
+  command: string;
+  locale?: Locale;
+}
+const { command, locale = 'en' } = Astro.props;
+const c = homeCopy[locale];
+---
+
+<div class="copy" data-copy>
+  <code>{command}</code>
+  <button type="button" hidden aria-label={c.copyName} data-done={c.copied} data-said={c.copiedSay} data-failed={c.copyFailed}>
+    {c.copy}
+  </button>
+  <span class="sr-only" role="status" aria-live="polite"></span>
+</div>
+
+<script>
+  for (const box of document.querySelectorAll<HTMLElement>('[data-copy]')) {
+    const button = box.querySelector('button')!;
+    const code = box.querySelector('code')!;
+    const status = box.querySelector('[role="status"]')!;
+    const label = button.textContent!.trim();
+    let timer: number | undefined;
+    button.hidden = false;
+    button.addEventListener('click', async () => {
+      let ok = true;
+      try {
+        await navigator.clipboard.writeText(code.textContent!.trim());
+      } catch {
+        ok = false;
+        const range = document.createRange();
+        range.selectNodeContents(code);
+        const selection = getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+      }
+      status.textContent = '';
+      requestAnimationFrame(() => {
+        status.textContent = ok ? button.dataset.said! : button.dataset.failed!;
+      });
+      if (ok) {
+        button.textContent = button.dataset.done!;
+        clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          button.textContent = label;
+        }, 2000);
+      }
+    });
+  }
+</script>
+
+<style>
+  .copy {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.55rem 0.55rem 0.55rem 1.1rem;
+    background: var(--deeper);
+    border-radius: 6px;
+    color: var(--paper);
+    font-size: 14.5px;
+  }
+
+  code {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  button {
+    flex: none;
+    min-height: 44px;
+    min-width: 5.5rem;
+    padding: 0.35rem 0.9rem;
+    border: 0;
+    border-radius: 4px;
+    background: var(--bronze);
+    color: var(--deeper);
+    font: 600 15px var(--font-text);
+    cursor: pointer;
+  }
+
+  button:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
+  button:active {
+    background: var(--pale);
+  }
+
+  button:focus-visible {
+    outline: 3px solid var(--bronze);
+    outline-offset: 3px;
+  }
+</style>

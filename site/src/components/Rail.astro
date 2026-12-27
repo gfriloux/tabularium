@@ -1,0 +1,135 @@
+---
+// The steps of the start path, each with its duration. The current step
+// carries aria-current="step"; the progress script marks done steps (class
+// `done` and a visually hidden word), so without JavaScript the rail shows
+// where the reader is and nothing else.
+import { stepCopy, typo, type Locale } from '../i18n/ui';
+
+interface Step {
+  slug: string;
+  title: string;
+  time: string | null;
+  href: string;
+}
+interface Props {
+  locale: Locale;
+  steps: Step[];
+  current: string;
+}
+const { locale, steps, current } = Astro.props;
+const c = stepCopy[locale];
+const fill = (s: string, n: number) => typo(locale, s.replace('{n}', String(n)));
+---
+
+<nav class="rail" aria-label={c.railLabel} data-rail data-pagefind-ignore>
+  <ol data-check="rail">
+    {
+      steps.map((step, i) => (
+        <li data-step={step.slug} class:list={{ here: step.slug === current }}>
+          <a href={step.href} aria-current={step.slug === current ? 'step' : undefined}>
+            <span class="sr-only">{fill(c.step, i + 1)}{locale === 'fr' ? ' : ' : ': '}</span>
+            <span class="title">{typo(locale, step.title)}</span>
+            {step.time && <small>{typo(locale, step.time)}</small>}
+            <span class="sr-only" data-state data-label={`, ${c.done}`} />
+          </a>
+        </li>
+      ))
+    }
+  </ol>
+</nav>
+
+<style>
+  .rail {
+    position: sticky;
+    top: 1.5rem;
+    align-self: start;
+  }
+
+  ol {
+    list-style: none;
+    margin: 0;
+    padding: 0.2rem 0 0;
+    font-size: 15px;
+    line-height: 1.45;
+  }
+
+  li {
+    position: relative;
+    padding: 0 0 1.4rem 1.6rem;
+    border-left: 2px solid var(--rule);
+  }
+
+  li:last-child {
+    border-left-color: transparent;
+    padding-bottom: 0;
+  }
+
+  /* The dot: hollow for a step to do, verdigris with a check for a step
+     done, bronze for the current step. Shape and fill tell the states
+     apart, not only colour. */
+  li::before {
+    content: '';
+    position: absolute;
+    left: -8px;
+    top: 0.25rem;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--paper);
+    border: 2px solid #6d786f;
+  }
+
+  li.done {
+    border-left-color: var(--verdigris);
+  }
+
+  li.done::before {
+    background: var(--verdigris);
+    border-color: var(--verdigris);
+  }
+
+  li.done::after {
+    content: '';
+    position: absolute;
+    left: -3px;
+    top: calc(0.25rem + 3px);
+    width: 4px;
+    height: 7px;
+    border: solid var(--paper);
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+  }
+
+  li.here::before {
+    background: var(--bronze-deep);
+    border-color: var(--bronze-deep);
+  }
+
+  a {
+    display: block;
+    color: var(--ink);
+    text-decoration: none;
+    border-radius: 3px;
+  }
+
+  a:hover .title {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.18em;
+  }
+
+  a:active .title {
+    color: var(--verdigris);
+  }
+
+  li.here a {
+    font-weight: 600;
+  }
+
+  small {
+    display: block;
+    color: var(--mute);
+    font-size: 14px;
+    font-weight: 400;
+  }
+</style>

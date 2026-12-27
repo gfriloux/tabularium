@@ -1,0 +1,636 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  font-family: var(--font-text);
+  font-size: 17px;
+  line-height: 1.6;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+main {
+  flex: 1;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-title);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+code,
+kbd,
+pre,
+samp {
+  font-family: var(--font-mono);
+}
+
+a {
+  color: var(--verdigris);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+/* Controls that need JavaScript ship with `hidden` and a script reveals them.
+   The browser's [hidden] rule is weaker than any author `display`, so a
+   component that sets one would show a dead control without JavaScript. */
+[hidden] {
+  display: none !important;
+}
+
+:is(a[href], button, summary, label[for], [role='button']):not(:disabled) {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+:focus-visible {
+  outline: 3px solid var(--verdigris);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.wrap {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0 2rem;
+}
+
+@media (max-width: 600px) {
+  .wrap {
+    padding: 0 1rem;
+  }
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip {
+  position: absolute;
+  left: 1rem;
+  top: 0.75rem;
+  z-index: 10;
+  padding: 0.5rem 0.9rem;
+  background: var(--deeper);
+  color: var(--paper);
+  border-radius: 4px;
+  font-weight: 600;
+  transform: translateY(-200%);
+}
+
+.skip:focus {
+  transform: none;
+  outline-color: var(--bronze);
+}
+
+/* Prose: the body of a Markdown page. Text keeps a reading measure; tables
+   and code take the column's width and scroll inside their own box. */
+.prose {
+  padding-top: 2.5rem;
+  padding-bottom: 4.5rem;
+  overflow-wrap: break-word;
+}
+
+.prose > :is(p, ul, ol, dl, h2, h3, h4, blockquote, aside, .notice),
+.prose > .body > :is(p, ul, ol, dl, h2, h3, h4, blockquote, aside) {
+  max-width: 65ch;
+}
+
+.prose h1 {
+  font-size: clamp(2.1rem, 1.4rem + 3vw, 3rem);
+  line-height: 1.05;
+  margin: 0 0 1.5rem;
+  max-width: 22ch;
+}
+
+.prose h2 {
+  font-size: 1.75rem;
+  line-height: 1.15;
+  margin: 3rem 0 0.8rem;
+}
+
+.prose h3 {
+  font-size: 1.3rem;
+  line-height: 1.2;
+  margin: 2.2rem 0 0.5rem;
+}
+
+.prose h4 {
+  font-size: 1.1rem;
+  line-height: 1.25;
+  margin: 1.8rem 0 0.4rem;
+}
+
+.prose :is(h2, h3, h4) {
+  scroll-margin-top: 1.5rem;
+}
+
+.prose p,
+.prose ul,
+.prose ol {
+  margin: 0 0 1.1rem;
+}
+
+.prose li + li {
+  margin-top: 0.3rem;
+}
+
+.prose li > :is(ul, ol) {
+  margin: 0.3rem 0 0;
+}
+
+.prose :not(pre) > code {
+  background: #e2e6dc;
+  padding: 0.1em 0.35em;
+  border-radius: 3px;
+  font-size: 0.9em;
+}
+
+.prose pre {
+  margin: 1rem 0 1.5rem;
+  padding: 1rem 1.2rem;
+  max-width: 100%;
+  overflow-x: auto;
+  background: var(--deeper);
+  color: var(--paper);
+  border-radius: 6px;
+  font-size: 14.5px;
+  line-height: 1.55;
+  scrollbar-color: var(--line) var(--deeper);
+}
+
+.prose pre code {
+  font-size: inherit;
+}
+
+.prose pre .line {
+  white-space: pre;
+}
+
+/* A table sits in its own scroll region (src/lib/tables.mjs): a table that
+   fits looks as it would alone; a wide one scrolls inside the box, and a
+   shadow on the cut edge says there is more. The shadows are backgrounds:
+   the paper-coloured covers move with the content, the shadows stay with the
+   box, so a shadow shows only where content is hidden. */
+.table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 1rem 0 1.8rem;
+  background:
+    linear-gradient(to right, var(--paper) 30%, rgb(244 246 240 / 0)) left center / 2.5rem 100% no-repeat local,
+    linear-gradient(to left, var(--paper) 30%, rgb(244 246 240 / 0)) right center / 2.5rem 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, rgb(24 32 28 / 0.2), rgb(24 32 28 / 0)) left center / 0.9rem 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgb(24 32 28 / 0.2), rgb(24 32 28 / 0)) right center / 0.9rem 100% no-repeat scroll;
+  scrollbar-color: var(--rule) transparent;
+}
+
+.table-scroll:focus-visible {
+  outline-offset: 3px;
+}
+
+.prose table {
+  border-collapse: collapse;
+  font-size: 15.5px;
+  line-height: 1.5;
+}
+
+.prose :not(.table-scroll) > table {
+  margin: 1rem 0 1.8rem;
+}
+
+/* On a phone, a table of three columns or more would squeeze each column to
+   a word or two a line: it keeps a readable width and scrolls instead. */
+@media (max-width: 600px) {
+  .prose .table-scroll table:has(tr > :nth-child(3)) {
+    min-width: 34rem;
+  }
+
+  /* No column narrower than a few words, whatever its neighbour holds. */
+  .prose .table-scroll :is(th, td) {
+    min-width: 8rem;
+  }
+}
+
+.prose th {
+  text-align: left;
+  font-weight: 600;
+  vertical-align: bottom;
+  padding: 0.5rem 1.2rem 0.5rem 0;
+  border-bottom: 2px solid var(--bronze-deep);
+}
+
+.prose td {
+  padding: 0.55rem 1.2rem 0.55rem 0;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+
+.prose :is(th, td):last-child {
+  padding-right: 0;
+}
+
+.prose blockquote {
+  margin: 1.2rem 0;
+  padding: 0 0 0 1.1rem;
+  border-left: 3px solid var(--rule);
+  color: var(--mute);
+}
+
+.prose hr {
+  border: 0;
+  border-top: 1px solid var(--rule);
+  margin: 2.5rem 0;
+}
+
+.prose aside {
+  margin: 1.6rem 0;
+}
+
+.prose aside > :last-child {
+  margin-bottom: 0;
+}
+
+.prose :is(aside, div).done {
+  background: #e2ede8;
+  border-radius: 8px;
+  padding: 1rem 1.2rem;
+}
+
+.prose aside.why {
+  border-top: 2px solid var(--bronze-deep);
+  padding-top: 0.6rem;
+  font-size: 15px;
+  line-height: 1.55;
+  color: #323b35;
+}
+
+/* Step pages (layouts/Step.astro). Three states: rail, step and margin from
+   1100px; rail and step, the notes in the flow, from 860px; one column with a
+   compact "Step N of 5" line below. The notes join the flow under 1100px
+   because rail, step and margin together leave the step under 40 characters
+   a line. */
+.step {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  grid-template-areas:
+    'rail head'
+    'rail body'
+    'rail notes'
+    'rail finish'
+    'rail next';
+  grid-template-rows: auto auto auto auto 1fr;
+  column-gap: 3rem;
+  padding-top: 3rem;
+}
+
+.step > .rail {
+  grid-area: rail;
+}
+
+.step > .compact {
+  display: none;
+}
+
+.step > .head {
+  grid-area: head;
+}
+
+.step > .body {
+  grid-area: body;
+}
+
+.step > .notes {
+  grid-area: notes;
+  max-width: 65ch;
+  margin-top: 1rem;
+}
+
+.step > .finish {
+  grid-area: finish;
+}
+
+.step > .next {
+  grid-area: next;
+}
+
+.step h1 {
+  margin-bottom: 0.6rem;
+}
+
+.step .meta {
+  color: var(--mute);
+  margin: 0 0 2rem;
+}
+
+.step > .body > :first-child {
+  margin-top: 0;
+}
+
+.step .notes aside.why {
+  margin: 0 0 1.6rem;
+}
+
+.step .notes aside.why > p {
+  margin: 0;
+}
+
+.step .notes aside.why b {
+  color: var(--ink);
+}
+
+.step div.done {
+  display: flex;
+  gap: 0.9rem;
+  align-items: flex-start;
+  max-width: 65ch;
+  margin: 1rem 0 2rem;
+}
+
+.step div.done input {
+  flex: none;
+  width: 1.3rem;
+  height: 1.3rem;
+  margin: 0.2rem 0 0;
+  accent-color: var(--verdigris);
+  cursor: pointer;
+}
+
+.step div.done label b {
+  font-weight: 600;
+}
+
+.step div.done :not(pre) > code {
+  background: #f4f6f0;
+}
+
+.step .next {
+  margin: 0;
+}
+
+.go {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0.7rem 1.4rem;
+  background: var(--verdigris);
+  color: var(--paper);
+  border-radius: 6px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.go:hover {
+  background: var(--deep);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+.go:active {
+  background: var(--deeper);
+}
+
+@media (min-width: 1100px) {
+  .step {
+    grid-template-columns: 200px minmax(0, 1fr) 240px;
+    grid-template-areas:
+      'rail head .'
+      'rail body notes'
+      'rail finish notes'
+      'rail next notes'
+      'rail . notes';
+    grid-template-rows: auto auto auto auto 1fr;
+    column-gap: 2.5rem;
+  }
+
+  .step > .notes {
+    align-self: start;
+    margin-top: 0;
+  }
+}
+
+@media (max-width: 859.98px) {
+  .step {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'compact' 'head' 'body' 'notes' 'finish' 'next';
+    grid-template-rows: none;
+    padding-top: 1.5rem;
+  }
+
+  .step > .rail,
+  .step .meta .where {
+    display: none;
+  }
+
+  .step > .compact {
+    grid-area: compact;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.3rem 1rem;
+    padding-bottom: 0.9rem;
+    margin-bottom: 1.6rem;
+    border-bottom: 1px solid var(--rule);
+    font-size: 15px;
+    line-height: 1.4;
+  }
+
+  .step > .compact p {
+    margin: 0;
+  }
+
+  .step > .compact b {
+    color: var(--bronze-deep);
+    font-weight: 600;
+  }
+
+  .step > .compact small {
+    display: block;
+    color: var(--mute);
+    font-size: 14px;
+  }
+
+  .step > .compact ul {
+    display: flex;
+    gap: 0.5rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .step > .compact a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 0.4rem;
+  }
+
+  .step > .compact li:first-child a {
+    padding-left: 0;
+  }
+}
+
+/* Guide, reference and project pages (layouts/Guide.astro,
+   layouts/Reference.astro). The contents column on the left, the text in
+   the centre; a guide's "why" notes in the margin from 1100px, in the flow
+   below that. Under 860px: one column, the contents a disclosure between the
+   title and the text. */
+.doc {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  grid-template-areas:
+    'contents head'
+    'contents body'
+    'contents notes';
+  grid-template-rows: auto auto 1fr;
+  column-gap: 3rem;
+  padding-top: 3rem;
+}
+
+.doc.reference {
+  grid-template-columns: 230px minmax(0, 1fr);
+  column-gap: 3.5rem;
+}
+
+.doc > .head {
+  grid-area: head;
+}
+
+.doc > .contents {
+  grid-area: contents;
+}
+
+.doc > .body {
+  grid-area: body;
+}
+
+.doc > .notes {
+  grid-area: notes;
+  max-width: 65ch;
+}
+
+/* The fact strip spans the column, as the tables do. */
+.prose > .body > dl.facts {
+  max-width: none;
+}
+
+.doc > .body > :first-child {
+  margin-top: 0;
+}
+
+.doc .notes aside.why {
+  margin: 0 0 1.6rem;
+}
+
+.doc .notes aside.why > p {
+  margin: 0;
+}
+
+.doc .notes aside.why b {
+  color: var(--ink);
+}
+
+/* The reference: every `##` opens a section of a long page, so a rule above
+   it marks where one ends; a command's name is set as code. */
+.reference .body > h2 {
+  margin-top: 3.2rem;
+  padding-top: 1.6rem;
+  border-top: 1px solid var(--rule);
+}
+
+.reference .body > h2:first-child {
+  margin-top: 0;
+}
+
+.reference h2.command {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  letter-spacing: 0;
+  font-size: 1.65rem;
+  margin-bottom: 1rem;
+}
+
+@media (min-width: 1100px) {
+  .doc.guide.has-notes {
+    grid-template-columns: 200px minmax(0, 1fr) 240px;
+    grid-template-areas:
+      'contents head .'
+      'contents body notes';
+    grid-template-rows: auto 1fr;
+    column-gap: 2.5rem;
+  }
+
+  .doc.has-notes > .notes {
+    align-self: start;
+  }
+}
+
+@media (max-width: 859.98px) {
+  .doc,
+  .doc.reference {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'head' 'contents' 'body' 'notes';
+    grid-template-rows: none;
+    padding-top: 1.5rem;
+  }
+
+  .doc h1 {
+    margin-bottom: 1.2rem;
+  }
+
+  .reference .body > h2 {
+    margin-top: 2.4rem;
+    padding-top: 1.2rem;
+  }
+
+  .reference h2.command {
+    font-size: 1.45rem;
+  }
+}
+
+.prose .notice {
+  margin: 0 0 2rem;
+  padding: 0.8rem 1.1rem;
+  background: #fff;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
