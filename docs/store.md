@@ -75,13 +75,17 @@ directory and a store already started under the key):
 
 ```fish
 cp -rn ~/.tabularium/web2/. ~/.tabularium/github.com+o+web/
+diff -rq ~/.tabularium/web2 ~/.tabularium/github.com+o+web
 rm -r ~/.tabularium/web2
 ```
 
-`cp -rn` keeps the file already there: records and exports carry a timestamp
-in their name, so they collide only when two files have the same name (same
-host, same second). `vex/<host>.openvex.json` is one file per host: compare
-the two before merging.
+`cp -rn` keeps the file already there. Records and exports carry a timestamp
+in their name: they collide only on the same name (same host, same second).
+`diff -rq` lists what the copy dropped: `Files … differ` for a name on both
+sides with another content, and nothing may read `Only in …web2`. The files
+that can differ are `vex/<host>.openvex.json`, `notify.json` and `notify/`
+(and the `sbom/` caches, same name, usually same content): merge those by hand
+before the `rm`.
 
 ## Formats
 

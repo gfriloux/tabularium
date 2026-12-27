@@ -76,13 +76,17 @@ un ancien répertoire et un store déjà commencé sous la clé) :
 
 ```fish
 cp -rn ~/.tabularium/web2/. ~/.tabularium/github.com+o+web/
+diff -rq ~/.tabularium/web2 ~/.tabularium/github.com+o+web
 rm -r ~/.tabularium/web2
 ```
 
-`cp -rn` garde le fichier déjà présent : enregistrements et exports portent un
-horodatage dans leur nom, ils ne se heurtent que si deux fichiers ont le même
-nom (même hôte, même seconde). `vex/<host>.openvex.json` est un fichier par
-hôte : comparer les deux avant de fusionner.
+`cp -rn` garde le fichier déjà présent. Enregistrements et exports portent un
+horodatage dans leur nom : ils ne se heurtent que sur un même nom (même hôte,
+même seconde). `diff -rq` liste ce que la copie a laissé : `Files … differ`
+pour un nom présent des deux côtés avec un autre contenu, et rien ne doit
+afficher `Only in …web2`. Les fichiers qui peuvent différer sont
+`vex/<host>.openvex.json`, `notify.json` et `notify/` (et les caches `sbom/`,
+même nom, en général même contenu) : les fusionner à la main avant le `rm`.
 
 ## Formats
 
