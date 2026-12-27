@@ -38,6 +38,7 @@ Chemins et formats de ce qui est écrit : [store.md](store.md).
 | Variable | Effet |
 |---|---|
 | `TABULARIUM_STORE` | Répertoire du store, par défaut `$HOME/.tabularium` |
+| `TABULARIUM_REPO` | Clé du dépôt à la place de celle déduite d'`origin`, p. ex. `alpha/web`. Voir [store.md](store.md) |
 | `GITHUB_TOKEN` | Facultatif. Sans lui l'API GitHub autorise 60 requêtes par heure |
 | `TABULARIUM_NOW` | Remplace l'horloge (`YYYYMMDDTHHMMSSZ`). Tests uniquement |
 
@@ -294,7 +295,7 @@ Le site montre des données de vulnérabilité : ne pas le publier.
 | Code | Commande | Sens |
 |---|---|---|
 | 0 | toutes | Fait. Pour `freshness` et `cve` : un export est écrit, peut-être partiel |
-| 1 | toutes | Pas d'enregistrement, pas de `main`, pas de `flake.lock` sur `main`, fichier illisible, répertoire de sortie refusé |
+| 1 | toutes | Pas d'enregistrement, pas de `main`, pas de `flake.lock` sur `main`, fichier illisible, répertoire de sortie refusé, hors d'un checkout git ou pas de clé utilisable (`web` excepté), le store de ce dépôt encore sous son ancien nom de répertoire ([store.md](store.md)) |
 | 2 | `record`, `sbom` | Arbre dirty, enregistrement dirty |
 | 3 | `record` | Le fichier existe déjà |
 | 4 | `record` | L'arbre a changé pendant le déploiement, pas enregistré |
@@ -310,7 +311,7 @@ Le site montre des données de vulnérabilité : ne pas le publier.
 | Limite | Effet |
 |---|---|
 | Déployé ne veut pas dire démarré | Après un `switch` l'ancien noyau tourne jusqu'au redémarrage ; tabularium ne peut pas le savoir |
-| Store indexé par le nom du répertoire du checkout | Renommer le checkout, ou cloner sous un autre nom, repart d'un historique vide |
+| Store indexé par le remote `origin` | Renommer ou déplacer le dépôt, ou un alias d'hôte ssh, change la clé : historique vide jusqu'à un `mv` ou `TABULARIUM_REPO` ([store.md](store.md)) |
 | État `update` | Les inputs qui ne sont pas `github` restent tels que verrouillés ; un dépôt privé demande `GITHUB_TOKEN` ; construit plus souvent que l'état de `main` |
 | `freshness` | Inputs nixpkgs racine uniquement ; branches `nixpkgs-unstable` et `-small` non gérées |
 | Images construites par Nix, registres privés | Non scannés |

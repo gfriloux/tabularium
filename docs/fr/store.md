@@ -10,7 +10,29 @@ set -x TABULARIUM_STORE ~/records
 
 ## Arborescence
 
-`<repo>` est le nom du répertoire du checkout.
+`<repo>` est la clé du dépôt, chaque `/` écrit `+`
+(`github.com/o/web` donne `github.com+o+web`). Une clé par dépôt, la même dans
+chaque clone et chaque worktree.
+
+| Source, dans l'ordre | Clé | Répertoire |
+|---|---|---|
+| `TABULARIUM_REPO` défini | Sa valeur telle quelle | `alpha/web` donne `alpha+web` |
+| Le remote `origin` (`git config --get remote.origin.url`) est une adresse réseau | Hôte et chemin, identifiant et port retirés, barres et un `.git` retirés, en minuscules | `git@github.com:o/Web.git` donne `github.com+o+web` |
+| Pas d'`origin`, ou un chemin local (`/x`, `../x`, `x`, `file://…`) | Nom du répertoire du checkout principal (un worktree lié prend le nom du checkout principal) | `web` |
+
+| Point | Comportement |
+|---|---|
+| Clé valide | Segments joints par `/`, chacun correspondant à `[A-Za-z0-9_-][A-Za-z0-9._-]*`, 256 caractères au plus ; vérifiée en locale C, donc toutes les machines s'accordent |
+| `TABULARIUM_REPO` | Vérifié tel quel, sans passage en minuscules ; vide vaut non défini |
+| Invalide | Code 1 : `tabularium: TABULARIUM_REPO is not a valid key`, ou `tabularium: the origin remote gives no usable key, set TABULARIUM_REPO` (rien de l'adresse n'est affiché) |
+| Hors d'un checkout git | Code 1 : `tabularium: not in a git checkout`, même avec `TABULARIUM_REPO` défini |
+| Adresse réseau | `ssh://`, `git://`, `http://`, `https://`, `git+ssh://`, `ssh+git://`, ou la forme scp `[user@]host:path` |
+| Identifiants | Jamais écrits dans le store, un export ou un message |
+| `web` | N'a pas besoin de clé : liste chaque répertoire du store, `+` affiché `/` |
+
+```fish
+set -x TABULARIUM_REPO alpha/web
+```
 
 | Chemin | Écrit par | Contenu |
 |---|---|---|
@@ -28,6 +50,39 @@ set -x TABULARIUM_STORE ~/records
 
 Les horodatages sont en UTC et se trient par nom : le fichier le plus récent
 est le dernier.
+
+## Un store écrit avant la clé
+
+Les répertoires portaient le nom du checkout (`web`). Tant que l'ancien
+répertoire de ce dépôt existe, toute commande qui a besoin du store s'arrête,
+code 1, avant d'écrire quoi que ce soit (`record` : avant le déploiement) :
+
+```text
+tabularium: the store of this repository moved
+  from: /home/u/.tabularium/web
+  to:   /home/u/.tabularium/github.com+o+web
+  run:  mv /home/u/.tabularium/web /home/u/.tabularium/github.com+o+web
+```
+
+| Point | Comportement |
+|---|---|
+| Ancien répertoire | `$TABULARIUM_STORE/<nom de la racine du checkout>`, quand son enregistrement le plus récent nomme un commit que ce clone possède ; tout autre répertoire (sans enregistrement, commit inconnu, pas du JSON) est celui d'un autre dépôt et reste intact |
+| Non concernés | `web`, `notify --test` avec `TABULARIUM_NOTIFY` défini |
+| Le nouveau répertoire existe déjà | La dernière ligne est `merge the first into the second by hand, then remove it` |
+| tabularium | Ne déplace rien lui-même |
+
+Fusionner deux répertoires à la main (deux anciens clones d'un même dépôt, ou
+un ancien répertoire et un store déjà commencé sous la clé) :
+
+```fish
+cp -rn ~/.tabularium/web2/. ~/.tabularium/github.com+o+web/
+rm -r ~/.tabularium/web2
+```
+
+`cp -rn` garde le fichier déjà présent : enregistrements et exports portent un
+horodatage dans leur nom, ils ne se heurtent que si deux fichiers ont le même
+nom (même hôte, même seconde). `vex/<host>.openvex.json` est un fichier par
+hôte : comparer les deux avant de fusionner.
 
 ## Formats
 
@@ -54,7 +109,7 @@ est le dernier.
   "predicateType": "https://github.com/gfriloux/tabularium/predicates/deployment/v0.1",
   "predicate": {
     "host": "skitarii",
-    "repository": "nixos",
+    "repository": "github.com/o/web",
     "gitCommit": "<commit>",
     "dirty": false,
     "deployedAt": "2026-12-24T09:12:00Z",
@@ -64,14 +119,15 @@ est le dernier.
 ```
 
 Le sujet est le chemin du toplevel dans le store Nix. `deployedAt` est le
-début du déploiement.
+début du déploiement. `repository` est la clé ; les exports écrits avant la clé
+gardent le nom de répertoire qu'ils avaient.
 
 ## Le lire soi-même
 
 ```fish
-jq '.predicate | {host, gitCommit, deployedAt}' ~/.tabularium/nixos/deployments/skitarii/*.json
-jq '.predicate.hosts | map_values(.urgent | length?)' (ls ~/.tabularium/nixos/urgency/*.json | tail -n 1)
-jq '.components | length' ~/.tabularium/nixos/sbom/skitarii/*.cdx.json
+jq '.predicate | {host, gitCommit, deployedAt}' ~/.tabularium/github.com+o+web/deployments/skitarii/*.json
+jq '.predicate.hosts | map_values(.urgent | length?)' (ls ~/.tabularium/github.com+o+web/urgency/*.json | tail -n 1)
+jq '.components | length' ~/.tabularium/github.com+o+web/sbom/skitarii/*.cdx.json
 ```
 
 | Export | Haut du prédicat |

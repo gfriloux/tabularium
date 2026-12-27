@@ -1,6 +1,6 @@
 # The store key
 
-Status: approved by the owner (2026-12-26).
+Status: approved by the owner (2026-12-26), built; amended, see the last section.
 
 ## Intent
 
@@ -100,8 +100,8 @@ commit of its newest deployment record exists in this clone
 is unknown here, belongs to another repository and is left alone.
 
 When there is one, every command that reads or writes the repository's
-store stops, exit 1, after usage errors and before anything else (`record`:
-before the wrapped command):
+store stops, exit 1, at the dispatch, before the command's own checks, usage
+errors included (`record`: before the wrapped command):
 
 ```text
 tabularium: the store of this repository moved
@@ -161,3 +161,16 @@ a document already written keeps its own. Predicate types stay `v0.1`.
 - Site paths are slugs of the name, as today: two names can give one slug.
 - The owner's store has to be moved once, and a second old directory of the
   same repository merged into it.
+
+## Amended while building
+
+| Changed | Why |
+|---|---|
+| The refusal and the key errors come at the dispatch, before a command's own usage checks; an unknown command or no command still exits 64 | The key is computed in the main shell (`need_key`) before any command code: a failure inside `$(store)` would only leave the subshell |
+| `notify --test` with `TABULARIUM_NOTIFY` set computes no key and is not refused; it still needs a checkout (its own `cd` to the root, as before this piece) | It reads no store; the file is an explicit path |
+| Outside a checkout the command stops (`tabularium: not in a git checkout`) even when `TABULARIUM_REPO` is set | The store is the checkout's; `web` alone runs anywhere |
+| `TABULARIUM_REPO` is validated as it is, not lowercased; empty counts as unset; own message `tabularium: TABULARIUM_REPO is not a valid key` | An explicit value is the owner's word; the remote message would blame the wrong thing |
+| Validation and lowercasing run under `LC_ALL=C` | Found by the task review: under a UTF-8 locale an accented letter passed the bracket ranges, the same remote gave a key on one machine and a refusal on another |
+| `file://` is a local path although a `:` comes before the first `/` | It names a path, not a host: the key is the checkout's name |
+| Paths of the `run:` line are single-quoted when they hold a character outside `[A-Za-z0-9_./+-]` | The line is meant to be pasted |
+| A newest record that is not JSON, or whose `gitCommit` is not 40 hex characters, counts as another repository's | The old directory is recognised by a commit this clone has; nothing else proves it is ours |

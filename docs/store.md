@@ -10,7 +10,29 @@ set -x TABULARIUM_STORE ~/records
 
 ## Layout
 
-`<repo>` is the directory name of the checkout.
+`<repo>` is the key of the repository, each `/` written `+`
+(`github.com/o/web` gives `github.com+o+web`). One key per repository, the same
+in every clone and worktree.
+
+| Source, in order | Key | Directory |
+|---|---|---|
+| `TABULARIUM_REPO` set | Its value as it is | `alpha/web` gives `alpha+web` |
+| `origin` remote (`git config --get remote.origin.url`) is a network address | Host and path, userinfo and port dropped, slashes and one `.git` dropped, lowercased | `git@github.com:o/Web.git` gives `github.com+o+web` |
+| No `origin`, or a local path (`/x`, `../x`, `x`, `file://…`) | Directory name of the main checkout (a linked worktree gets the main checkout's name) | `web` |
+
+| Point | Behaviour |
+|---|---|
+| Valid key | Segments joined by `/`, each matching `[A-Za-z0-9_-][A-Za-z0-9._-]*`, 256 characters at most; checked in the C locale, so every machine agrees |
+| `TABULARIUM_REPO` | Checked as it is, not lowercased; empty counts as unset |
+| Invalid | Exit 1: `tabularium: TABULARIUM_REPO is not a valid key`, or `tabularium: the origin remote gives no usable key, set TABULARIUM_REPO` (nothing of the address is printed) |
+| Outside a git checkout | Exit 1: `tabularium: not in a git checkout`, even with `TABULARIUM_REPO` set |
+| Network address | `ssh://`, `git://`, `http://`, `https://`, `git+ssh://`, `ssh+git://`, or the scp form `[user@]host:path` |
+| Credentials | Never written to the store, an export or a message |
+| `web` | Needs no key: lists every directory of the store, `+` shown as `/` |
+
+```fish
+set -x TABULARIUM_REPO alpha/web
+```
 
 | Path | Written by | Content |
 |---|---|---|
@@ -27,6 +49,39 @@ set -x TABULARIUM_STORE ~/records
 | `.web/` | `web` | The static site |
 
 Timestamps are UTC and sort by name: the newest file is the last one.
+
+## A store written before the key
+
+Directories used to be named after the checkout (`web`). While the old
+directory of this repository exists, every command that needs the store
+stops, exit 1, before anything is written (`record`: before the deploy):
+
+```text
+tabularium: the store of this repository moved
+  from: /home/u/.tabularium/web
+  to:   /home/u/.tabularium/github.com+o+web
+  run:  mv /home/u/.tabularium/web /home/u/.tabularium/github.com+o+web
+```
+
+| Point | Behaviour |
+|---|---|
+| Old directory | `$TABULARIUM_STORE/<name of the checkout's root>`, when its newest record names a commit this clone has; any other directory (no record, unknown commit, not JSON) is another repository's and left alone |
+| Not concerned | `web`, `notify --test` with `TABULARIUM_NOTIFY` set |
+| New directory already exists | The last line is `merge the first into the second by hand, then remove it` |
+| tabularium | Moves nothing itself |
+
+Merge two directories by hand (two old clones of one repository, or an old
+directory and a store already started under the key):
+
+```fish
+cp -rn ~/.tabularium/web2/. ~/.tabularium/github.com+o+web/
+rm -r ~/.tabularium/web2
+```
+
+`cp -rn` keeps the file already there: records and exports carry a timestamp
+in their name, so they collide only when two files have the same name (same
+host, same second). `vex/<host>.openvex.json` is one file per host: compare
+the two before merging.
 
 ## Formats
 
@@ -53,7 +108,7 @@ Timestamps are UTC and sort by name: the newest file is the last one.
   "predicateType": "https://github.com/gfriloux/tabularium/predicates/deployment/v0.1",
   "predicate": {
     "host": "skitarii",
-    "repository": "nixos",
+    "repository": "github.com/o/web",
     "gitCommit": "<commit>",
     "dirty": false,
     "deployedAt": "2026-12-24T09:12:00Z",
@@ -63,14 +118,15 @@ Timestamps are UTC and sort by name: the newest file is the last one.
 ```
 
 The subject is the toplevel store path. `deployedAt` is the start of the
-deploy.
+deploy. `repository` is the key; exports written before the key keep the
+directory name they had.
 
 ## Read it yourself
 
 ```fish
-jq '.predicate | {host, gitCommit, deployedAt}' ~/.tabularium/nixos/deployments/skitarii/*.json
-jq '.predicate.hosts | map_values(.urgent | length?)' (ls ~/.tabularium/nixos/urgency/*.json | tail -n 1)
-jq '.components | length' ~/.tabularium/nixos/sbom/skitarii/*.cdx.json
+jq '.predicate | {host, gitCommit, deployedAt}' ~/.tabularium/github.com+o+web/deployments/skitarii/*.json
+jq '.predicate.hosts | map_values(.urgent | length?)' (ls ~/.tabularium/github.com+o+web/urgency/*.json | tail -n 1)
+jq '.components | length' ~/.tabularium/github.com+o+web/sbom/skitarii/*.cdx.json
 ```
 
 | Export | Top of the predicate |

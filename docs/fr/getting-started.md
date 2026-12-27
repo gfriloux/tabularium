@@ -6,7 +6,7 @@
 |---|---|
 | Un flake avec `nixosConfigurations.<host>` | chaque commande évalue ou nomme un hôte du flake |
 | Une branche `main` avec un `flake.lock` | `freshness` et `cve` comparent le commit déployé à `main` |
-| Lancer les commandes dans le checkout | la clé du store est le nom du répertoire du checkout |
+| Lancer les commandes dans le checkout | la clé du store est le remote `origin` ([store.md](store.md)) |
 | `x86_64-linux` | le seul système que le flake construit |
 | La machine qui déploie | le toplevel déployé est dans son store Nix, les enregistrements dans son home |
 

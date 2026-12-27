@@ -6,7 +6,7 @@
 |---|---|
 | A flake with `nixosConfigurations.<host>` | every command evaluates or names a host of the flake |
 | A `main` branch with a `flake.lock` | `freshness` and `cve` compare the deployed commit with `main` |
-| Commands run inside the checkout | the store is keyed by the checkout's directory name |
+| Commands run inside the checkout | the store is keyed by the `origin` remote ([store.md](store.md)) |
 | `x86_64-linux` | the only system the flake builds for |
 | The machine that deploys | the deployed toplevel is in its Nix store, the records are in its home |
 
