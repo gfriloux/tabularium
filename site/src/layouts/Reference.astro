@@ -1,0 +1,73 @@
+---
+// A reference page (commands, store). The left column lists the reference
+// pages and, under the current one, its `##` sections (command names as
+// code). The centre takes the full width: tables need it. On `commands`, each
+// command heading named in the "At a glance" table is followed by its fact
+// strip (Reads, Writes, Network).
+import Base from './Base.astro';
+import Contents from '../components/Contents.astro';
+import Facts from '../components/Facts.astro';
+import facts from '../generated/facts.json';
+import { t, type Locale } from '../i18n/ui';
+import { takeWhys } from '../lib/notes';
+import type { Page } from '../lib/pages';
+
+interface Props {
+  page: Page;
+  headings: { depth: number; slug: string; text: string }[];
+}
+const { page, headings } = Astro.props;
+const locale: Locale = page.locale;
+const html = page.rendered?.html;
+if (html === undefined) throw new Error(`${page.id}: no rendered HTML`);
+const { body, whys } = takeWhys(html);
+const bodyLang = page.data.fallback ? 'en' : undefined;
+
+const commands = page.slug === 'commands' ? Object.keys((facts as Record<Locale, Record<string, unknown>>)[locale]) : [];
+
+// The body cut after each command heading, so that its strip follows it.
+const chunks: { html: string; command?: string }[] = [];
+let from = 0;
+// Matched on the id alone: the heading may hold inline markup.
+for (const m of body.matchAll(/<h2\b([^>]*)\sid="([^"]+)"([^>]*)>([\s\S]*?)<\/h2>/g)) {
+  const command = m[2];
+  if (!commands.includes(command)) continue;
+  const end = (m.index ?? 0) + m[0].length;
+  // One class attribute: `command` joins a class the heading may already carry.
+  let attrs = `${m[1]} id="${command}"${m[3]}`;
+  attrs = /\sclass="/.test(attrs) ? attrs.replace(/\sclass="([^"]*)"/, (_, c) => ` class="${c ? `${c} ` : ''}command"`) : `${attrs} class="command"`;
+  chunks.push({ html: body.slice(from, m.index) + `<h2${attrs}>${m[4]}</h2>`, command });
+  from = end;
+}
+chunks.push({ html: body.slice(from) });
+const found = chunks.filter((c) => c.command).length;
+if (found !== commands.length) throw new Error(`${page.id}: ${found} command headings found, expected ${commands.length}`);
+---
+
+<Base locale={locale} title={page.data.title} path={page.path}>
+  <article class:list={['wrap', 'prose', 'doc', 'reference', { 'has-notes': whys.length > 0 }]}>
+    <header class="head">
+      <h1 lang={bodyLang}>{page.data.title}</h1>
+      {page.data.fallback && <p class="notice">{t('fr', 'fallback')}</p>}
+    </header>
+
+    <Contents page={page} headings={headings} mono={commands} />
+
+    <div class="body" lang={bodyLang}>
+      {
+        chunks.map((chunk) => (
+          <>
+            <Fragment set:html={chunk.html} />
+            {chunk.command && <Facts locale={locale} command={chunk.command} />}
+          </>
+        ))
+      }
+    </div>
+
+    {whys.length > 0 && <div class="notes" lang={bodyLang} set:html={whys.join('')} />}
+  </article>
+</Base>
+
+<script>
+  import '../scripts/toc.js';
+</script>

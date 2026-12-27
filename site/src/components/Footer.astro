@@ -1,0 +1,72 @@
+---
+import { github, href, t, type Locale } from '../i18n/ui';
+
+interface Props {
+  locale: Locale;
+}
+const { locale } = Astro.props;
+---
+
+<footer class="site">
+  <div class="wrap row">
+    <p class="store"><span class="name">tabularium</span> {t(locale, 'store')}</p>
+    <nav aria-label={t(locale, 'footerLabel')}>
+      <ul>
+        <li><a href={github}>{t(locale, 'source')}</a></li>
+        <li><a href={href(locale, 'project/design/')}>{t(locale, 'design')}</a></li>
+      </ul>
+    </nav>
+  </div>
+</footer>
+
+<style>
+  .site {
+    background: var(--deep);
+    color: var(--pale);
+    font-size: 15px;
+  }
+
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem 3rem;
+    padding-top: 2.2rem;
+    padding-bottom: 2.6rem;
+  }
+
+  .store {
+    margin: 0;
+    max-width: 52ch;
+  }
+
+  .name {
+    display: block;
+    margin-bottom: 0.3rem;
+    font-family: var(--font-title);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    font-size: 1.15rem;
+    color: var(--paper);
+  }
+
+  ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1.6rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  a {
+    display: inline-block;
+    padding: 0.5rem 0;
+    color: var(--paper);
+  }
+
+  :focus-visible {
+    outline-color: var(--bronze);
+  }
+</style>

@@ -1,0 +1,90 @@
+---
+// The three facts of a command (Reads, Writes, Network), from the "At a
+// glance" table of docs/commands.md through facts.json. Shown under the
+// command's heading on the commands page.
+import facts from '../generated/facts.json';
+import { docCopy, inline, type Locale } from '../i18n/ui';
+
+interface Props {
+  locale: Locale;
+  command: string;
+}
+const { locale, command } = Astro.props;
+const row = (facts as Record<Locale, Record<string, { reads: string; writes: string; network: string }>>)[locale][command];
+if (!row) throw new Error(`facts.json: no ${command} (${locale})`);
+const labels = docCopy[locale].facts;
+const items = (['reads', 'writes', 'network'] as const).map((k) => ({ label: labels[k], value: row[k] }));
+---
+
+<dl class="facts" data-check="facts" data-command={command}>
+  {
+    items.map((item) => (
+      <div>
+        <dt>{item.label}</dt>
+        <dd>{inline(item.value, locale).map((p) => (p.code ? <code>{p.text}</code> : p.text))}</dd>
+      </div>
+    ))
+  }
+</dl>
+
+<style>
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin: 0 0 1.8rem;
+    background: #fff;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    font-size: 15.5px;
+    line-height: 1.45;
+  }
+
+  .facts div {
+    padding: 0.8rem 1.1rem 0.9rem;
+    border-right: 1px solid var(--rule);
+  }
+
+  .facts div:last-child {
+    border-right: 0;
+  }
+
+  dt {
+    margin: 0 0 0.15rem;
+    color: var(--mute);
+    font-size: 14px;
+  }
+
+  dd {
+    margin: 0;
+  }
+
+  code {
+    background: #e2e6dc;
+    padding: 0.1em 0.35em;
+    border-radius: 3px;
+    font-size: 0.9em;
+  }
+
+  @media (max-width: 859.98px) {
+    .facts {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .facts div {
+      display: grid;
+      grid-template-columns: 5.5rem minmax(0, 1fr);
+      gap: 0 0.8rem;
+      padding: 0.6rem 1rem;
+      border-right: 0;
+      border-bottom: 1px solid var(--rule);
+    }
+
+    .facts div:last-child {
+      border-bottom: 0;
+    }
+
+    dt {
+      margin: 0;
+    }
+  }
+</style>

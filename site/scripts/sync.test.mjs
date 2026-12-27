@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { collect, url, write } from './sync.mjs';
+import { base as configBase, collect, site as configSite, url, write } from './sync.mjs';
 
 const gh = 'https://github.com/gfriloux/tabularium';
 
@@ -18,7 +18,7 @@ const base = {
   ].join('\n'),
   'docs/start/2-record.md': '# Record\n\nBody of record.\n',
   'docs/start/1-install.md':
-    '---\ntime: "1 min"\nneeds: \'a flake\'\n---\n# Install\n\nSee [commands](../commands.md#urgent) and [guide](../exposure.md), [start](../getting-started.md) and [spec](../superpowers/x.md).\n',
+    '---\ntime: "1 min"\nneeds: \'a flake\'\n---\n\n# Install\n\nSee [commands](../commands.md#urgent) and [guide](../exposure.md), [start](../getting-started.md) and [spec](../superpowers/x.md).\n',
   'docs/getting-started.md': '# Getting started\n',
   'docs/superpowers/x.md': '# x\n',
   'docs/commands.md': [
@@ -211,4 +211,39 @@ test('write: pages with front matter on one JSON line, generated files', () => {
   assert.equal(meta.order, 1);
   assert.ok(existsSync(join(site, 'src/content/docs/fr/start/record.md')));
   for (const n of ['home', 'facts', 'redirects']) JSON.parse(readFileSync(join(site, `src/generated/${n}.json`), 'utf8'));
+});
+
+test('base and site come from astro.config.mjs', () => {
+  const text = readFileSync(new URL('../astro.config.mjs', import.meta.url), 'utf8');
+  assert.match(text, new RegExp(`^export const base = '${configBase}';$`, 'm'));
+  assert.match(text, new RegExp(`^export const site = '${configSite}';$`, 'm'));
+  assert.equal(configBase, '/tabularium');
+  assert.equal(configSite, 'https://gfriloux.github.io');
+  assert.equal(url('en', 'guides', 'images'), `${configBase}/guides/images/`);
+});
+
+// The front matter is read from the file used for the language, never merged
+// with the English one: a French step without `time` or `needs` shows none,
+// even when the English step has them.
+test('a French step without time or needs has none, whatever the English one says', () => {
+  const r = collect(fixture({ 'docs/fr/start/1-install.md': '---\nneeds: "une flake"\n---\n\n# Installer\n\nCorps.\n' }));
+  assert.equal(find(r, 'en', 'start', 'install').time, '1 min');
+  const fr = find(r, 'fr', 'start', 'install');
+  assert.equal(fr.time, null);
+  assert.equal(fr.needs, 'une flake');
+  const bare = find(collect(fixture()), 'fr', 'start', 'install');
+  assert.equal(bare.time, null);
+  assert.equal(bare.needs, null);
+});
+
+test('a French guide is used once it exists: notify is no longer a fallback', () => {
+  assert.equal(find(collect(fixture()), 'fr', 'guides', 'notify').fallback, true);
+  const r = collect(fixture({ 'docs/fr/notify.md': '# Notifications\n\nCorps.\n' }));
+  const p = find(r, 'fr', 'guides', 'notify');
+  assert.equal(p.fallback, false);
+  assert.equal(p.title, 'Notifications');
+  assert.equal(p.editUrl, `${gh}/edit/main/docs/fr/notify.md`);
+  const left = r.pages.filter((x) => x.fallback).map((x) => `${x.section}/${x.slug}`).sort();
+  assert.equal(left.includes('guides/notify'), false);
+  assert.ok(left.includes('project/design'));
 });

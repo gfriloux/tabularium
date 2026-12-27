@@ -1,0 +1,115 @@
+---
+// A step of the start path: the rail on the left, the step in the centre
+// (title, "Step N of M" and what it needs, the body, the "done when" box with
+// its checkbox, the button to the next page), the "why" notes in the margin.
+// The "done when" box and the "why" notes come out of the Markdown as
+// <aside class="done"> and <aside class="why"> (src/lib/alerts.mjs).
+import Base from './Base.astro';
+import Rail from '../components/Rail.astro';
+import { href, stepCopy, t, typo, type Locale } from '../i18n/ui';
+import { pages, type Page } from '../lib/pages';
+import { takeWhys } from '../lib/notes';
+
+interface Props {
+  page: Page;
+}
+const { page } = Astro.props;
+const locale: Locale = page.locale;
+const c = stepCopy[locale];
+const all = await pages();
+const steps = all.filter((p) => p.locale === locale && p.data.section === 'start');
+const index = steps.findIndex((p) => p.slug === page.slug);
+const n = index + 1;
+const previous = steps[index - 1];
+const nextStep = steps[index + 1];
+const guide = all.find((p) => p.locale === locale && p.data.section === 'guides');
+if (!guide) throw new Error(`no guide in ${locale}`);
+
+const fill = (s: string, values: Record<string, string | number>) =>
+  typo(locale, s.replace(/\{(\w+)\}/g, (_, k) => String(values[k])));
+// After a colon, French goes on in lower case: "Étape 3 : scanner l'hôte".
+const after = (title: string) => (locale === 'fr' ? title.charAt(0).toLowerCase() + title.slice(1) : title);
+
+const next = nextStep
+  ? { to: nextStep.path, label: fill(c.next, { n: n + 1, title: after(nextStep.data.title) }), short: c.nextShort }
+  : { to: guide.path, label: fill(c.firstGuide, { title: after(guide.data.title) }), short: c.guideShort };
+
+const html = page.rendered?.html;
+if (html === undefined) throw new Error(`${page.id}: no rendered HTML`);
+
+// The "why" notes leave the body: they go to the margin.
+const taken = takeWhys(html);
+const whys = taken.whys;
+let body = taken.body;
+
+// The "done when" box: its text becomes the label of a checkbox. A label holds
+// phrasing content only, so a box with anything but paragraphs stops the build.
+// The checkbox ships hidden: progress.js shows it, without JavaScript the
+// label stays as text.
+let done = '';
+const doneId = `done-${page.slug}`;
+body = body.replace(/<aside class="done">([\s\S]*?)<\/aside>\s*/, (_, inner: string) => {
+  const paragraphs = [...inner.matchAll(/<p>([\s\S]*?)<\/p>/g)].map((m) => m[1].trim());
+  const rest = inner.replace(/<p>[\s\S]*?<\/p>/g, '').trim();
+  if (paragraphs.length === 0 || rest !== '') throw new Error(`${page.id}: the "done when" box holds more than paragraphs`);
+  const phrase = c.doneWhen.replace("'", "(?:'|&#x27;|&#39;|’)");
+  const text = paragraphs.join('<br>').replace(new RegExp(`^${phrase}`), (m) => `<b>${m}</b>`);
+  done =
+    `<div class="done">` +
+    `<input type="checkbox" id="${doneId}" data-done-step="${page.slug}" autocomplete="off" hidden>` +
+    `<label for="${doneId}">${text}</label>` +
+    `</div>`;
+  return '';
+});
+
+const bodyLang = page.data.fallback ? 'en' : undefined;
+const railSteps = steps.map((p) => ({ slug: p.slug, title: p.data.title, time: p.data.time, href: href(locale, p.path) }));
+---
+
+<Base locale={locale} title={page.data.title} path={page.path}>
+  <article class="wrap prose step">
+    <Rail locale={locale} steps={railSteps} current={page.slug} />
+
+    <nav class="compact" aria-label={c.compactLabel} data-pagefind-ignore>
+      <p>
+        <b>{fill(c.stepOf, { n, total: steps.length })}</b>
+        {page.data.time && <small>{typo(locale, page.data.time)}</small>}
+      </p>
+      <ul>
+        {previous && (
+          <li>
+            <a href={href(locale, previous.path)} rel="prev">{c.previousShort}</a>
+          </li>
+        )}
+        <li>
+          <a href={href(locale, next.to)} rel={nextStep ? 'next' : undefined}>{next.short}</a>
+        </li>
+      </ul>
+    </nav>
+
+    <header class="head">
+      <h1 lang={bodyLang}>{page.data.title}</h1>
+      <p class="meta">
+        {/* The space between the two sentences is a no-break space inside the
+            first span: a collapsible space between the spans is dropped by
+            Astro when the source breaks the line there. */}
+        <span class="where">{`${fill(c.stepOf, { n, total: steps.length })}.${page.data.needs ? ' ' : ''}`}</span>{page.data.needs && <span lang={bodyLang}>{fill(c.needs, { needs: page.data.needs })}</span>}
+      </p>
+      {page.data.fallback && <p class="notice">{t('fr', 'fallback')}</p>}
+    </header>
+
+    <div class="body" lang={bodyLang} set:html={body} />
+
+    {whys.length > 0 && <div class="notes" lang={bodyLang} set:html={whys.join('')} />}
+
+    {done && <div class="finish" lang={bodyLang} set:html={done} />}
+
+    <p class="next">
+      <a class="go" href={href(locale, next.to)} data-check="next">{next.label}</a>
+    </p>
+  </article>
+</Base>
+
+<script>
+  import '../scripts/progress.js';
+</script>

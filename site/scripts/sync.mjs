@@ -10,7 +10,17 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const github = 'https://github.com/gfriloux/tabularium';
-const base = '/tabularium';
+
+// `base` and `site` are declared once, in astro.config.mjs; read from its text
+// so that this script does not load Astro.
+function config(name) {
+  const text = readFileSync(resolve(here, '../astro.config.mjs'), 'utf8');
+  const m = text.match(new RegExp(`^export const ${name} = '([^']+)';$`, 'm'));
+  if (!m) throw new Error(`astro.config.mjs: no "export const ${name} = '...';" line`);
+  return m[1];
+}
+export const base = config('base');
+export const site = config('site');
 const locales = ['en', 'fr'];
 
 const guides = ['exposure', 'images', 'exceptions', 'notify'];
@@ -94,7 +104,7 @@ function tables(body) {
 function readPage(repo, file) {
   const text = readFileSync(join(repo, file), 'utf8');
   const { time, needs, rest } = frontMatter(text);
-  const heading = rest.match(/^# (.+)\n/);
+  const heading = rest.match(/^\n*# (.+)\n/);
   if (!heading) throw new Error(`${file}: no "# title" on the first line`);
   return { title: heading[1], time, needs, body: rest.slice(heading[0].length) };
 }
@@ -210,5 +220,6 @@ export function write(result, siteDir) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const result = collect(resolve(here, '../..'));
   write(result, resolve(here, '..'));
-  console.log(`sync: ${result.pages.length} pages`);
+  const fallbacks = result.pages.filter((p) => p.fallback).map((p) => `${p.section}/${p.slug}`);
+  console.log(`sync: ${result.pages.length} pages, French fallbacks: ${fallbacks.join(', ') || 'none'}`);
 }

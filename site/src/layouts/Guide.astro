@@ -1,0 +1,40 @@
+---
+// A guide (and the design page): derived from the step layout. The left
+// column lists the pages of the section, with the `##` sections of the
+// current page under it; the text in the centre at a reading measure; the
+// "why" notes in the margin when the source has some.
+import Base from './Base.astro';
+import Contents from '../components/Contents.astro';
+import { t } from '../i18n/ui';
+import { takeWhys } from '../lib/notes';
+import type { Page } from '../lib/pages';
+
+interface Props {
+  page: Page;
+  headings: { depth: number; slug: string; text: string }[];
+}
+const { page, headings } = Astro.props;
+const html = page.rendered?.html;
+if (html === undefined) throw new Error(`${page.id}: no rendered HTML`);
+const { body, whys } = takeWhys(html);
+const bodyLang = page.data.fallback ? 'en' : undefined;
+---
+
+<Base locale={page.locale} title={page.data.title} path={page.path}>
+  <article class:list={['wrap', 'prose', 'doc', 'guide', { 'has-notes': whys.length > 0 }]}>
+    <header class="head">
+      <h1 lang={bodyLang}>{page.data.title}</h1>
+      {page.data.fallback && <p class="notice">{t('fr', 'fallback')}</p>}
+    </header>
+
+    <Contents page={page} headings={headings} />
+
+    <div class="body" lang={bodyLang} set:html={body} />
+
+    {whys.length > 0 && <div class="notes" lang={bodyLang} set:html={whys.join('')} />}
+  </article>
+</Base>
+
+<script>
+  import '../scripts/toc.js';
+</script>

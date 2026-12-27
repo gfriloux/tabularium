@@ -1,0 +1,473 @@
+---
+// The home page, both languages. Bands: deep (title, tagline, try-it command,
+// the urgent terminal), paper (three commands), sand (three cells), paper
+// (question table from README.md), paper (three ways in); the footer is the
+// sixth, from Base.
+import Base from '../layouts/Base.astro';
+import CopyCommand from './CopyCommand.astro';
+import Terminal from './Terminal.astro';
+import home from '../generated/home.json';
+import { homeCopy, href, inline, t, typo, type Locale } from '../i18n/ui';
+import { first } from '../lib/pages';
+
+interface Props {
+  locale: Locale;
+}
+const { locale } = Astro.props;
+const c = homeCopy[locale];
+const h = home[locale];
+
+// Invented rows, in the order `tabularium urgent` prints hosts (keys order);
+// the headers are the real ones (tests/urgent.nix).
+const headers = ['host', 'urgent', 'severe, not exposed', 'severe, no image fix', 'exploited, no fix', 'excepted', 'scanned'];
+const rows = [
+  ['magos', '2', '0', '0', '0', '1', '2026-12-24 09:40'],
+  ['servitor', '?', '?', '?', '?', '?', 'never'],
+  ['skitarii', '0', '0', '0', '0', '0', '2026-12-24 09:12'],
+];
+const cellClass = (col: number, value: string) =>
+  value === '?' ? 'q' : col === 1 && value !== '0' ? 'u' : undefined;
+
+const ways = [
+  { key: 'start', to: await first(locale, 'start') },
+  { key: 'guides', to: await first(locale, 'guides') },
+  { key: 'reference', to: 'reference/commands/' },
+] as const;
+---
+
+<Base locale={locale} title="tabularium" path="">
+  <section class="hero" aria-labelledby="home-title">
+    <div class="wrap">
+      <div class="top">
+        <h1 id="home-title">{c.title}</h1>
+        <div class="try">
+          <p class="lead" data-check="tagline">{h.tagline}</p>
+          <CopyCommand command="nix run github:gfriloux/tabularium -- status" locale={locale} />
+          <p class="note">{inline(c.tryNote, locale).map((p) => (p.code ? <code>{p.text}</code> : p.text))}</p>
+        </div>
+      </div>
+      <Terminal command="tabularium urgent" label={c.example}>
+        <table>
+          <thead>
+            <tr>{headers.map((x) => <th scope="col">{x}</th>)}</tr>
+          </thead>
+          <tbody>
+            {
+              rows.map((row) => (
+                <tr>
+                  {row.map((v, i) => (
+                    <td>
+                      <span class={cellClass(i, v)}>{v}</span>
+                    </td>
+                  ))}
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+        <pre class="after">
+urgent: 1 host (tabularium urgent &lt;host&gt;)
+KEV catalogue: 2026.12.04
+export: &lt;path&gt;
+<span class="prompt">$ </span>echo $status
+10</pre>
+      </Terminal>
+    </div>
+  </section>
+
+  <section class="gestures" aria-labelledby="home-gestures">
+    <div class="wrap">
+      <h2 id="home-gestures">{c.gesturesTitle}</h2>
+      <ol>
+        {
+          c.gestures.map((g, i) => (
+            <li>
+              <span class="n">{i + 1}</span>
+              <h3>{g.title}</h3>
+              <p>{inline(g.text, locale).map((p) => (p.code ? <code>{p.text}</code> : p.text))}</p>
+              <pre><code>{g.command}</code></pre>
+              <p class="cost">{typo(locale, g.cost)}</p>
+            </li>
+          ))
+        }
+      </ol>
+    </div>
+  </section>
+
+  <section class="cells" aria-labelledby="home-cells">
+    <div class="wrap in">
+      <div>
+        <h2 id="home-cells">{c.cellsTitle}</h2>
+        <p>{typo(locale, c.cellsText)}</p>
+        <p><a href={href(locale, 'start/read/')}>{typo(locale, c.cellsMore)}</a></p>
+      </div>
+      <dl>
+        {
+          c.cells.map((x) => (
+            <>
+              <dt>{x.cell}</dt>
+              <dd>{inline(x.text, locale).map((p) => (p.code ? <code>{p.text}</code> : p.text))}</dd>
+            </>
+          ))
+        }
+      </dl>
+    </div>
+  </section>
+
+  <section class="questions" aria-labelledby="home-questions">
+    <div class="wrap">
+      <h2 id="home-questions">{c.questionsTitle}</h2>
+      <div class="table-scroll" role="region" tabindex="0" aria-labelledby="home-questions">
+        <table>
+          <thead>
+            <tr><th scope="col">{c.question}</th><th scope="col">{c.command}</th></tr>
+          </thead>
+          <tbody>
+            {
+              h.questions.map((q) => (
+                <tr data-check="question">
+                  <td>{typo(locale, q.question)}</td>
+                  <td><a href={q.href}><code>tabularium {q.command}</code></a></td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <nav class="ways" aria-labelledby="home-ways">
+    <div class="wrap">
+      <h2 id="home-ways" class="sr-only">{c.waysTitle}</h2>
+      <ul>
+        {
+          ways.map((w) => (
+            <li>
+              <a href={href(locale, w.to)}>
+                <span class="name">{t(locale, w.key)}</span>
+                <span class="what">{typo(locale, c.ways[w.key])}</span>
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+    </div>
+  </nav>
+</Base>
+
+<style>
+  /* Hero: title and tagline in two columns, the terminal under them at full
+     width (the seven real columns need it). */
+  .hero {
+    background: var(--deep);
+    color: var(--paper);
+    padding: 2.5rem 0 4rem;
+  }
+
+  .top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    gap: 2rem 4rem;
+    align-items: end;
+    margin-bottom: 3rem;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: clamp(2.3rem, 1.2rem + 3.2vw, 3.6rem);
+    line-height: 1.02;
+  }
+
+  .lead {
+    margin: 0 0 1.4rem;
+    font-size: 1.15rem;
+    line-height: 1.5;
+    color: var(--pale);
+  }
+
+  .note {
+    margin: 0.8rem 0 0;
+    font-size: 15px;
+    color: var(--pale);
+  }
+
+  .note code {
+    font-size: 0.95em;
+  }
+
+  .hero :focus-visible {
+    outline-color: var(--bronze);
+  }
+
+  .hero .u {
+    padding: 0 0.45rem;
+    background: var(--bronze);
+    color: var(--deeper);
+    font-weight: 600;
+  }
+
+  .hero .q {
+    color: var(--bronze);
+  }
+
+  /* One empty line between the table and the summary, as printed. */
+  .hero .after {
+    margin-top: 1.6em;
+  }
+
+  .hero .prompt {
+    color: var(--pale);
+  }
+
+  /* The three commands: a real sequence, so numbered. */
+  .gestures {
+    padding: 4rem 0 3.5rem;
+  }
+
+  h2 {
+    margin: 0 0 1.6rem;
+    font-size: clamp(1.8rem, 1.3rem + 1.6vw, 2.3rem);
+    line-height: 1.1;
+  }
+
+  .gestures ol {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  /* The number is text, not a CSS counter: some screen readers skip
+     generated content and the list semantics of an unstyled list. */
+  .gestures li {
+    display: flex;
+    flex-direction: column;
+    border-top: 3px solid var(--verdigris);
+    padding-top: 0.9rem;
+  }
+
+  .gestures .n {
+    font: 700 2.6rem/1 var(--font-title);
+    color: var(--bronze-deep);
+  }
+
+  h3 {
+    margin: 0.5rem 0 0.4rem;
+    font-size: 1.35rem;
+    line-height: 1.15;
+  }
+
+  .gestures p {
+    margin: 0 0 0.9rem;
+  }
+
+  :is(.gestures, .cells) p code,
+  .cells dd code {
+    background: #e2e6dc;
+    padding: 0.1em 0.35em;
+    border-radius: 3px;
+    font-size: 0.9em;
+  }
+
+  .gestures pre {
+    margin: auto 0 0;
+    padding: 0.8rem 1rem;
+    background: var(--deeper);
+    color: var(--paper);
+    border-radius: 6px;
+    font-size: 14px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .cost {
+    margin: 0.6rem 0 0 !important;
+    color: var(--mute);
+    font-size: 15px;
+  }
+
+  /* The cells: the one sand band. */
+  .cells {
+    background: var(--sand);
+  }
+
+  .in {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+    gap: 2rem 4rem;
+    padding-top: 3.5rem;
+    padding-bottom: 3.5rem;
+  }
+
+  .cells h2 {
+    margin-bottom: 0.8rem;
+  }
+
+  .cells p {
+    margin: 0 0 0.8rem;
+    max-width: 40ch;
+  }
+
+  .cells a {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .cells dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 1rem 1.3rem;
+    align-items: baseline;
+    align-self: center;
+    margin: 0;
+    font-size: 1.1rem;
+  }
+
+  .cells dt {
+    justify-self: start;
+    min-width: 2.2em;
+    text-align: center;
+    padding: 0.1rem 0.55rem;
+    background: var(--paper);
+    border-radius: 3px;
+    font: 600 1rem var(--font-mono);
+  }
+
+  .cells dd {
+    margin: 0;
+  }
+
+  /* The question table, from README.md. */
+  .questions {
+    padding: 4rem 0 1rem;
+  }
+
+  .questions .table-scroll {
+    margin: 0;
+  }
+
+  .questions table {
+    width: 100%;
+    max-width: 760px;
+    border-collapse: collapse;
+    font-size: 16px;
+  }
+
+  .questions th {
+    text-align: left;
+    font-weight: 600;
+    padding: 0.5rem 1.2rem 0.5rem 0;
+    border-bottom: 2px solid var(--bronze-deep);
+  }
+
+  .questions td {
+    padding: 0.6rem 1.2rem 0.6rem 0;
+    border-bottom: 1px solid var(--rule);
+    vertical-align: top;
+  }
+
+  .questions :is(th, td):last-child {
+    padding-right: 0;
+  }
+
+  .questions td:last-child {
+    white-space: nowrap;
+  }
+
+  .questions td a {
+    display: inline-block;
+    margin: -0.35rem 0;
+    padding: 0.35rem 0;
+  }
+
+  .questions code {
+    font-size: 15px;
+  }
+
+  /* Three ways in. */
+  .ways ul {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2rem;
+    margin: 0;
+    padding: 3.5rem 0 4.5rem;
+    list-style: none;
+  }
+
+  .ways a {
+    display: block;
+    height: 100%;
+    padding-top: 0.9rem;
+    border-top: 3px solid var(--ink);
+    color: var(--ink);
+    text-decoration: none;
+  }
+
+  .ways .name {
+    display: block;
+    margin-bottom: 0.3rem;
+    font: 700 1.35rem/1.2 var(--font-title);
+    letter-spacing: -0.02em;
+  }
+
+  .ways .what {
+    display: block;
+    color: var(--mute);
+  }
+
+  .ways a:hover {
+    border-top-color: var(--verdigris);
+  }
+
+  .ways a:hover .name {
+    color: var(--verdigris);
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.18em;
+  }
+
+  @media (max-width: 860px) {
+    .top,
+    .in,
+    .gestures ol,
+    .ways ul {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .top {
+      margin-bottom: 2.2rem;
+    }
+
+    .gestures ol,
+    .ways ul {
+      gap: 2.2rem;
+    }
+  }
+
+  @media (max-width: 600px) {
+    .hero {
+      padding: 1.6rem 0 2.5rem;
+    }
+
+    .gestures,
+    .questions {
+      padding-top: 3rem;
+    }
+
+    .in {
+      padding-top: 2.8rem;
+      padding-bottom: 2.8rem;
+    }
+
+    .questions code {
+      font-size: 14px;
+    }
+
+    .ways ul {
+      padding: 2.8rem 0 3.5rem;
+    }
+  }
+</style>
