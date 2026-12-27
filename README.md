@@ -84,6 +84,7 @@ and their French versions in `docs/fr/`: edit the Markdown, never
 | Declare a new page | `sources` in `site/scripts/sync.mjs` (a step: a new file in `docs/start/` is enough) |
 | Translate a page | the file of the same name under `docs/fr/`; without it, the English page is served under `/fr/` with a notice |
 | Redirect an old URL | `moved` in `site/scripts/sync.mjs` |
+| Change a colour | `site/src/styles/tokens.css`, light and dark values; `npm test` checks the contrast of both themes |
 
 ```fish
 cd site

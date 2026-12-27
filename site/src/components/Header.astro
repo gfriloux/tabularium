@@ -46,14 +46,31 @@ const items = [
       </ul>
     </nav>
     <!-- Search needs JavaScript and the Pagefind index: the button stays
-         hidden until the script runs, so it never shows when it cannot work. -->
-    <button type="button" class="find" hidden aria-haspopup="dialog" aria-controls="search" data-search-open>
-      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
-        <circle cx="6.75" cy="6.75" r="4.75" fill="none" stroke="currentColor" stroke-width="1.75"></circle>
-        <path d="M10.3 10.3 14.5 14.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"></path>
-      </svg>
-      {t(locale, 'search')}
-    </button>
+         hidden until the script runs, so it never shows when it cannot work.
+         The same goes for the theme button: without it the page follows the
+         system. -->
+    <div class="tools">
+      <button type="button" class="find" hidden aria-haspopup="dialog" aria-controls="search" data-search-open>
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+          <circle cx="6.75" cy="6.75" r="4.75" fill="none" stroke="currentColor" stroke-width="1.75"></circle>
+          <path d="M10.3 10.3 14.5 14.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"></path>
+        </svg>
+        {t(locale, 'search')}
+      </button>
+      <button
+        type="button"
+        class="find theme"
+        hidden
+        data-theme-toggle
+        data-to-dark={t(locale, 'themeDark')}
+        data-to-light={t(locale, 'themeLight')}
+      >
+        <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" focusable="false">
+          <circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"></circle>
+          <path d="M8 1.75a6.25 6.25 0 0 1 0 12.5z" fill="currentColor"></path>
+        </svg>
+      </button>
+    </div>
   </div>
   <dialog
     id="search"
@@ -75,6 +92,7 @@ const items = [
 
 <script>
   import '../scripts/search.js';
+  import '../scripts/theme.js';
 </script>
 
 <style>
@@ -85,7 +103,7 @@ const items = [
 
   .site.deep {
     background: var(--deep);
-    color: var(--paper);
+    color: var(--on-dark);
   }
 
   .bar {
@@ -146,7 +164,7 @@ const items = [
   }
 
   .deep nav a[aria-current='page'] {
-    color: var(--paper);
+    color: var(--on-dark);
     text-decoration-color: var(--bronze);
   }
 
@@ -167,6 +185,23 @@ const items = [
     font: 15px var(--font-text);
   }
 
+  .tools {
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  /* Both buttons hidden (no JavaScript): the empty box would still take a
+     gap of the bar. */
+  .tools:not(:has(> :not([hidden]))) {
+    display: none;
+  }
+
+  .theme {
+    justify-content: center;
+    min-width: 40px;
+    padding: 0.3rem;
+  }
+
   .find:hover {
     border-color: var(--verdigris);
     color: var(--verdigris);
@@ -184,15 +219,15 @@ const items = [
   }
 
   .deep .find:hover {
-    border-color: var(--paper);
-    color: var(--paper);
+    border-color: var(--on-dark);
+    color: var(--on-dark);
   }
 
   .deep .find:active {
     background: var(--deeper);
   }
 
-  /* The dialog sits in the top layer: its own light colours whatever the
+  /* The dialog sits in the top layer: the page's colours whatever the
      header's tone. Pagefind's default UI, on the site's tokens. */
   .search {
     width: min(44rem, calc(100vw - 2rem));
@@ -204,7 +239,7 @@ const items = [
     border-radius: 6px;
     background: var(--paper);
     color: var(--ink);
-    box-shadow: 0 18px 50px rgb(10 38 32 / 0.28);
+    box-shadow: 0 18px 50px var(--dialog-shadow);
     --pagefind-ui-scale: 0.9;
     --pagefind-ui-primary: var(--verdigris);
     --pagefind-ui-text: var(--ink);
@@ -217,7 +252,7 @@ const items = [
   }
 
   .search::backdrop {
-    background: rgb(10 38 32 / 0.55);
+    background: var(--backdrop);
   }
 
   .search-head {
@@ -301,6 +336,10 @@ const items = [
   @media (max-width: 600px) {
     .find {
       min-height: 44px;
+    }
+
+    .theme {
+      min-width: 44px;
     }
 
     .search {

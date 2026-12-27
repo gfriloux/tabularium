@@ -8,8 +8,9 @@ import tables from './src/lib/tables.mjs';
 export const base = '/tabularium';
 export const site = 'https://gfriloux.github.io';
 
-// Code on the `deeper` background, in colours of the palette. Every colour
-// below reads at 7:1 or more on #0a2620.
+// Code on the `--well` background of tokens.css, in colours of the palette.
+// The background below is the light theme's; base.css puts the token over it.
+// scripts/tokens.test.mjs checks every colour below on the well of both themes.
 const tablet = {
   name: 'tabularium',
   type: 'dark',

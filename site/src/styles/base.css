@@ -104,7 +104,7 @@ button:disabled {
   z-index: 10;
   padding: 0.5rem 0.9rem;
   background: var(--deeper);
-  color: var(--paper);
+  color: var(--on-dark);
   border-radius: 4px;
   font-weight: 600;
   transform: translateY(-200%);
@@ -172,7 +172,7 @@ button:disabled {
 }
 
 .prose :not(pre) > code {
-  background: #e2e6dc;
+  background: var(--tint);
   padding: 0.1em 0.35em;
   border-radius: 3px;
   font-size: 0.9em;
@@ -183,12 +183,18 @@ button:disabled {
   padding: 1rem 1.2rem;
   max-width: 100%;
   overflow-x: auto;
-  background: var(--deeper);
-  color: var(--paper);
+  background: var(--well);
+  color: var(--on-dark);
   border-radius: 6px;
   font-size: 14.5px;
   line-height: 1.55;
-  scrollbar-color: var(--line) var(--deeper);
+  scrollbar-color: var(--line) var(--well);
+}
+
+/* The highlighter writes its theme's background inline on each block
+   (astro.config.mjs): the token has to outweigh it to follow the theme. */
+.prose pre.astro-code {
+  background-color: var(--well) !important;
 }
 
 .prose pre code {
@@ -209,10 +215,10 @@ button:disabled {
   overflow-x: auto;
   margin: 1rem 0 1.8rem;
   background:
-    linear-gradient(to right, var(--paper) 30%, rgb(244 246 240 / 0)) left center / 2.5rem 100% no-repeat local,
-    linear-gradient(to left, var(--paper) 30%, rgb(244 246 240 / 0)) right center / 2.5rem 100% no-repeat local,
-    radial-gradient(farthest-side at 0 50%, rgb(24 32 28 / 0.2), rgb(24 32 28 / 0)) left center / 0.9rem 100% no-repeat scroll,
-    radial-gradient(farthest-side at 100% 50%, rgb(24 32 28 / 0.2), rgb(24 32 28 / 0)) right center / 0.9rem 100% no-repeat scroll;
+    linear-gradient(to right, var(--paper) 30%, transparent) left center / 2.5rem 100% no-repeat local,
+    linear-gradient(to left, var(--paper) 30%, transparent) right center / 2.5rem 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, var(--shadow), transparent) left center / 0.9rem 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, var(--shadow), transparent) right center / 0.9rem 100% no-repeat scroll;
   scrollbar-color: var(--rule) transparent;
 }
 
@@ -283,7 +289,7 @@ button:disabled {
 }
 
 .prose :is(aside, div).done {
-  background: #e2ede8;
+  background: var(--done);
   border-radius: 8px;
   padding: 1rem 1.2rem;
 }
@@ -293,7 +299,7 @@ button:disabled {
   padding-top: 0.6rem;
   font-size: 15px;
   line-height: 1.55;
-  color: #323b35;
+  color: var(--note-ink);
 }
 
 /* Step pages (layouts/Step.astro). Three states: rail, step and margin from
@@ -392,7 +398,7 @@ button:disabled {
 }
 
 .step div.done :not(pre) > code {
-  background: #f4f6f0;
+  background: var(--paper);
 }
 
 .step .next {
@@ -412,14 +418,14 @@ button:disabled {
 }
 
 .go:hover {
-  background: var(--deep);
+  background: var(--go-hover);
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 0.2em;
 }
 
 .go:active {
-  background: var(--deeper);
+  background: var(--go-active);
 }
 
 @media (min-width: 1100px) {
@@ -624,7 +630,7 @@ button:disabled {
 .prose .notice {
   margin: 0 0 2rem;
   padding: 0.8rem 1.1rem;
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--rule);
   border-radius: 8px;
 }

@@ -1,5 +1,10 @@
 /* Colour and type tokens of tabularium. Kept apart so that the site generated
-   by `tabularium web` can take them later. Light theme only. */
+   by `tabularium web` can take them later.
+
+   Two themes. The page follows the system, and `data-theme` on <html>
+   (set by the header's button, `scripts/theme.js`) forces one. The dark
+   values are written twice because a media query and an attribute cannot
+   share one rule: `scripts/tokens.test.mjs` fails when the two differ. */
 :root {
   --deep: #103a32;
   --deeper: #0a2620;
@@ -13,8 +18,73 @@
   --bronze-deep: #8a5a14;
   --sand: #f1e2bd;
   --rule: #cfd5ca;
+  /* Text on the deep bands, the same in both themes. */
+  --on-dark: #f4f6f0;
+  /* Raised boxes, inline code, the "done when" box, margin notes. */
+  --surface: #ffffff;
+  --tint: #e2e6dc;
+  --done: #e2ede8;
+  --note-ink: #323b35;
+  --knob: #6d786f;
+  /* Code blocks on the page. */
+  --well: #0a2620;
+  --shadow: rgb(24 32 28 / 0.2);
+  /* The search dialog: its drop shadow and the veil over the page. */
+  --dialog-shadow: rgb(10 38 32 / 0.28);
+  --backdrop: rgb(10 38 32 / 0.55);
+  /* The button of a step, hovered and pressed. */
+  --go-hover: #103a32;
+  --go-active: #0a2620;
 
   --font-title: 'Bricolage Grotesque Variable', 'Bricolage Grotesque', system-ui, sans-serif;
   --font-text: 'Atkinson Hyperlegible Next Variable', 'Atkinson Hyperlegible Next', system-ui, sans-serif;
   --font-mono: 'Atkinson Hyperlegible Mono Variable', 'Atkinson Hyperlegible Mono', ui-monospace, monospace;
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --paper: #0c1f1b;
+    --ink: #e4ece6;
+    --mute: #9db3aa;
+    --verdigris: #7ccfb9;
+    --bronze-deep: #e0b25a;
+    --sand: #2b2a17;
+    --rule: #24443c;
+    --surface: #11302a;
+    --tint: #17362f;
+    --done: #12332c;
+    --note-ink: #c3d2cb;
+    --knob: #7f978d;
+    --well: #14302a;
+    --shadow: rgb(0 0 0 / 0.5);
+    --dialog-shadow: rgb(0 0 0 / 0.6);
+    --backdrop: rgb(0 0 0 / 0.6);
+    --go-hover: #c9ebe1;
+    --go-active: #e4f5ef;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme='dark'] {
+  --paper: #0c1f1b;
+  --ink: #e4ece6;
+  --mute: #9db3aa;
+  --verdigris: #7ccfb9;
+  --bronze-deep: #e0b25a;
+  --sand: #2b2a17;
+  --rule: #24443c;
+  --surface: #11302a;
+  --tint: #17362f;
+  --done: #12332c;
+  --note-ink: #c3d2cb;
+  --knob: #7f978d;
+  --well: #14302a;
+  --shadow: rgb(0 0 0 / 0.5);
+  --dialog-shadow: rgb(0 0 0 / 0.6);
+  --backdrop: rgb(0 0 0 / 0.6);
+  --go-hover: #c9ebe1;
+  --go-active: #e4f5ef;
+  color-scheme: dark;
 }

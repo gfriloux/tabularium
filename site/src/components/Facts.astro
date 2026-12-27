@@ -32,7 +32,7 @@ const items = (['reads', 'writes', 'network'] as const).map((k) => ({ label: lab
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     margin: 0 0 1.8rem;
-    background: #fff;
+    background: var(--surface);
     border: 1px solid var(--rule);
     border-radius: 8px;
     font-size: 15.5px;
@@ -59,7 +59,7 @@ const items = (['reads', 'writes', 'network'] as const).map((k) => ({ label: lab
   }
 
   code {
-    background: #e2e6dc;
+    background: var(--tint);
     padding: 0.1em 0.35em;
     border-radius: 3px;
     font-size: 0.9em;
