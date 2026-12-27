@@ -96,3 +96,7 @@ npm run preview    # http://localhost:4321/tabularium/
 
 GitHub Actions le publie à chaque push sur `main` qui touche les pages
 (`.github/workflows/docs.yml`).
+
+## Licence
+
+Licence Apache 2.0 : [LICENSE](../../LICENSE).
