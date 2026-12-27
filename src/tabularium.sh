@@ -30,6 +30,7 @@ REPO_KEY=""
 
 # valid_key <key>: segments joined by /, each starting with [A-Za-z0-9_-], 256 characters at most.
 valid_key() {
+  local LC_ALL=C # ASCII only, whatever the caller's locale (bracket ranges, ${#1} in bytes)
   [ "${#1}" -le 256 ] &&
     [[ $1 =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$ ]]
 }
@@ -39,7 +40,7 @@ valid_key() {
 # slashes and one .git dropped, lowercased); else the directory name of the main checkout.
 # Nothing of the remote is ever printed. Returns 1 with a message on stderr when there is no usable key.
 repo_key() {
-  local common top url rest authority host path key
+  local LC_ALL=C common top url rest authority host path key # ASCII only: same key in every locale
   if ! common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
     echo "tabularium: not in a git checkout" >&2
     return 1

@@ -112,6 +112,23 @@ in {
     [ "$(key_of git@github.com:o/web.git)" = github.com/o/web ]
   '';
 
+  # The same remote gives the same answer in a UTF-8 locale: non-ASCII is refused, never a key.
+  store_key_locale = mk "store-key-locale" ''
+    utf8() { env LOCALE_ARCHIVE=${pkgs.glibcLocales}/lib/locale/locale-archive LC_ALL=en_US.UTF-8 "$@"; }
+    # the locale is really in effect: bash lowercases É under it
+    [ "$(utf8 ${pkgs.bash}/bin/bash -c 'k=É; printf %s "''${k,,}"')" = é ]
+    git remote add origin 'https://h.example/o/wéb'
+    rc=0
+    utf8 tabularium record clochette --no-sbom -- touch "$TMPDIR/ran" 2>err || rc=$?
+    refused 1 'tabularium: the origin remote gives no usable key, set TABULARIUM_REPO'
+    [ ! -e "$TMPDIR/ran" ]
+    git remote remove origin
+    rc=0
+    utf8 env TABULARIUM_REPO=é/x tabularium record clochette --no-sbom -- touch "$TMPDIR/ran" 2>err || rc=$?
+    refused 1 'tabularium: TABULARIUM_REPO is not a valid key'
+    [ ! -e "$TMPDIR/ran" ]
+  '';
+
   store_key_outside = mk "store-key-outside" ''
     cd "$TMPDIR"
     rc=0
@@ -125,13 +142,20 @@ in {
   '';
 
   store_key_notify_test = mk "store-key-notify-test" ''
-    # notify --test with an explicit file needs no key, even outside a checkout
-    cd "$TMPDIR"
-    echo '[{"name":"m","type":"mail","to":"a@example.org"}]' >notify.json
+    # notify --test with an explicit file computes no key: a remote that gives none does not stop it
+    git remote add origin 'https://h.example/o/we b'
+    echo '{"channels":[{"name":"m","type":"mail","to":["a@example.org"],"from":"t@example.org"}]}' >$TMPDIR/notify.json
     rc=0
     TABULARIUM_NOTIFY=$TMPDIR/notify.json tabularium notify --test m >out 2>err || rc=$?
-    absent 'not in a git checkout' err
+    [ "$rc" = 0 ]
+    grep -Eq '^m +mail +delivered$' out
+    [ ! -s err ]
     [ ! -e "$TABULARIUM_STORE" ]
+    # without the file, the key is needed
+    rc=0
+    tabularium notify --test m >out 2>err || rc=$?
+    [ "$rc" = 1 ]
+    [ "$(cat err)" = 'tabularium: the origin remote gives no usable key, set TABULARIUM_REPO' ]
   '';
 
   store_key_freshness = mk "store-key-freshness" ''
