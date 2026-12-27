@@ -95,6 +95,7 @@ fn str_of(v: &Value, key: &str) -> Option<String> {
     v.get(key)?.as_str().map(str::to_string)
 }
 
+/// `name` is the store directory: the repository key, each `/` written `+`.
 fn load_repo(name: &str, dir: &Path, warnings: &mut Vec<String>) -> Option<Repo> {
     let mut hosts: BTreeMap<String, Host> = BTreeMap::new();
     for (host, hdir) in subdirs(&dir.join("deployments")) {
@@ -132,7 +133,7 @@ fn load_repo(name: &str, dir: &Path, warnings: &mut Vec<String>) -> Option<Repo>
         return None;
     }
     Some(Repo {
-        name: name.to_string(),
+        name: name.replace('+', "/"),
         freshness: load_freshness(&dir.join("freshness"), warnings),
         urgency: load_urgency(&dir.join("urgency"), warnings),
         today: String::new(),

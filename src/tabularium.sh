@@ -25,8 +25,147 @@ tree_state() {
   git diff --binary HEAD | sha256sum
 }
 
+# Key of the repository, set once per run by need_key: the one name the store directory and the exports use.
+REPO_KEY=""
+
+# valid_key <key>: segments joined by /, each starting with [A-Za-z0-9_-], 256 characters at most.
+valid_key() {
+  local LC_ALL=C # ASCII only, whatever the caller's locale (bracket ranges, ${#1} in bytes)
+  [ "${#1}" -le 256 ] &&
+    [[ $1 =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$ ]]
+}
+
+# repo_key: prints the key of this repository, without a newline.
+# TABULARIUM_REPO as it is; else the origin remote when it is a network address (userinfo and port dropped,
+# slashes and one .git dropped, lowercased); else the directory name of the main checkout.
+# Nothing of the remote is ever printed. Returns 1 with a message on stderr when there is no usable key.
+repo_key() {
+  local LC_ALL=C common url rest authority host path key # ASCII only: same key in every locale
+  if ! common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+    echo "tabularium: not in a git checkout" >&2
+    return 1
+  fi
+  if [ -n "${TABULARIUM_REPO:-}" ]; then
+    if ! valid_key "$TABULARIUM_REPO"; then
+      echo "tabularium: TABULARIUM_REPO is not a valid key" >&2
+      return 1
+    fi
+    printf '%s' "$TABULARIUM_REPO"
+    return 0
+  fi
+  url=$(git config --get remote.origin.url 2>/dev/null) || url=""
+  host="" path=""
+  case "$url" in
+    ssh://* | git://* | http://* | https://* | git+ssh://* | ssh+git://*)
+      rest=${url#*://}
+      authority=${rest%%/*}
+      authority=${authority##*@}
+      host=${authority%%:*}
+      if [[ $rest == */* ]]; then path=${rest#*/}; fi
+      ;;
+    "")
+      url=""
+      ;;
+    *)
+      # Another scheme (file://) is local; the scp form has a : before the first /.
+      if [[ $url != *://* && ${url%%/*} == *:* ]]; then
+        host=${url%%:*}
+        host=${host##*@}
+        path=${url#*:}
+      else
+        url=""
+      fi
+      ;;
+  esac
+  if [ -n "$url" ]; then
+    while [[ $path == /* ]]; do path=${path#/}; done
+    while [[ $path == */ ]]; do path=${path%/}; done
+    path=${path%.git}
+    key=$host${path:+/$path}
+    key=${key,,}
+    if ! valid_key "$key"; then
+      echo "tabularium: the origin remote gives no usable key, set TABULARIUM_REPO" >&2
+      return 1
+    fi
+    printf '%s' "$key"
+    return 0
+  fi
+  if ! main_checkout_name; then
+    echo "tabularium: not in a git checkout" >&2
+    return 1
+  fi
+}
+
+# main_checkout_name: prints the directory name of the main checkout (the parent of a .git common directory,
+# else the working tree's own name), without a newline. Returns 1 outside a checkout.
+main_checkout_name() {
+  local common top
+  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  if [ "$(basename "$common")" = .git ]; then
+    printf '%s' "$(basename "$(dirname "$common")")"
+  elif top=$(git rev-parse --show-toplevel 2>/dev/null); then
+    printf '%s' "$(basename "$top")"
+  else
+    return 1
+  fi
+}
+
+# need_key: computes the key in this shell (a failure in $(store) would only leave the subshell) and stops the run on none.
+need_key() {
+  [ -n "$REPO_KEY" ] || REPO_KEY=$(repo_key) || exit 1
+  old_store_check
+}
+
 store() {
-  printf '%s/%s' "${TABULARIUM_STORE:-$HOME/.tabularium}" "$(basename "$(git rev-parse --show-toplevel)")"
+  printf '%s/%s' "${TABULARIUM_STORE:-$HOME/.tabularium}" "${REPO_KEY//\//+}"
+}
+
+# quote_path <path>: the path as a shell reads it back, in single quotes only when it needs them.
+quote_path() {
+  if [[ $1 =~ ^[A-Za-z0-9_./+-]+$ ]]; then
+    printf '%s' "$1"
+  else
+    printf "'%s'" "${1//\'/\'\\\'\'}"
+  fi
+}
+
+# old_store_candidate <dir>: succeeds when <dir> is a store directory of this repository, i.e. the newest record
+# of its deployments (walked from the newest name down) that names a commit this clone has.
+old_store_candidate() {
+  local file commit
+  [ -d "$1/deployments" ] || return 1
+  while IFS= read -r file; do
+    commit=$(jq -r '.predicate.gitCommit // empty | strings' "$file" 2>/dev/null) || continue
+    [[ $commit =~ ^[0-9a-f]{40}$ ]] || continue
+    git cat-file -e "$commit^{commit}" 2>/dev/null
+    return
+  done < <(find "$1/deployments" -mindepth 2 -maxdepth 2 -type f -name '*.json' -printf '%f\t%p\n' 2>/dev/null | sort -r | cut -f2- || true)
+  return 1
+}
+
+# old_store_check: stops the run (exit 1) while the store of this repository still sits under a checkout's name:
+# the working tree's, then the main checkout's. A directory counts only when old_store_candidate recognises it.
+old_store_check() {
+  local root old new top name
+  root=${TABULARIUM_STORE:-$HOME/.tabularium}
+  new=$(store)
+  top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
+  for name in "$(basename "$top")" "$(main_checkout_name || true)"; do
+    old=$root/$name
+    [ -n "$name" ] && [ "$old" != "$new" ] || continue
+    old_store_candidate "$old" || continue
+    {
+      echo "tabularium: the store of this repository moved"
+      echo "  from: $old"
+      echo "  to:   $new"
+      if [ -e "$new" ]; then
+        echo "  merge the first into the second by hand, then remove it"
+      else
+        echo "  run:  mv $(quote_path "$old") $(quote_path "$new")"
+      fi
+    } >&2
+    exit 1
+  done
 }
 
 # sha256 (hex) of the NAR of a valid store path.
@@ -120,7 +259,7 @@ record() {
   local json
   json=$(jq -n \
     --arg path "$out_path" --arg sha256 "$sha256" \
-    --arg host "$host" --arg repo "$(basename "$PWD")" --arg commit "$commit" \
+    --arg host "$host" --arg repo "$REPO_KEY" --arg commit "$commit" \
     --argjson dirty "$dirty" \
     --arg at "${ts:0:4}-${ts:4:2}-${ts:6:2}T${ts:9:2}:${ts:11:2}:${ts:13:2}Z" \
     '{
@@ -404,7 +543,7 @@ freshness() {
 
   local statement
   statement=$(jq -n \
-    --arg blob "$(git rev-parse "$main:flake.lock")" --arg repo "$(basename "$PWD")" \
+    --arg blob "$(git rev-parse "$main:flake.lock")" --arg repo "$REPO_KEY" \
     --arg main "$main" --argjson inputs "$inputs" --argjson hosts "$hosts" \
     --arg at "${ts:0:4}-${ts:4:2}-${ts:6:2}T${ts:9:2}:${ts:11:2}:${ts:13:2}Z" \
     '{
@@ -1019,7 +1158,7 @@ cve() {
   statement=$(jq -n --argjson subjects "$subjects" \
     --slurpfile d "$work/deployed.json" --slurpfile m "$work/main.json" --slurpfile u "$work/update.json" \
     --slurpfile cd "$work/deploy.json" --slurpfile cu "$work/update-cmp.json" \
-    --arg host "$host" --arg repo "$(basename "$PWD")" --arg main "$main" \
+    --arg host "$host" --arg repo "$REPO_KEY" --arg main "$main" \
     --arg at "${ts:0:4}-${ts:4:2}-${ts:6:2}T${ts:9:2}:${ts:11:2}:${ts:13:2}Z" '{
       "_type": "https://in-toto.io/Statement/v1",
       subject: $subjects,
@@ -1237,7 +1376,7 @@ urgent() {
   ts="${TABULARIUM_NOW:-$(date -u +%Y%m%dT%H%M%SZ)}"
   file=$(store)/urgency/$ts.json
   vex_documents "$work/input.json" "$work/vex.json"
-  jq -c -L "$TABULARIUM_JQ" --slurpfile kev "$kev" --slurpfile vex "$work/vex.json" --arg repo "$(basename "$PWD")" \
+  jq -c -L "$TABULARIUM_JQ" --slurpfile kev "$kev" --slurpfile vex "$work/vex.json" --arg repo "$REPO_KEY" \
     --arg now "${ts:0:4}-${ts:4:2}-${ts:6:2}T${ts:9:2}:${ts:11:2}:${ts:13:2}Z" '
     include "urgency";
     {"_type": "https://in-toto.io/Statement/v1", subject: [],
@@ -1353,7 +1492,7 @@ except() {
   containers_json=$(jq -nc '$ARGS.positional' --args -- "${containers[@]}")
   now_iso="${now:0:4}-${now:4:2}-${now:6:2}T${now:9:2}:${now:11:2}:${now:13:2}Z"
   author=$(git config user.name 2>/dev/null || true)
-  if ! new=$(if [ -e "$doc" ]; then cat "$doc"; else echo null; fi | jq -s -c -L "$TABULARIUM_JQ" --arg host "$host" --arg repo "$(basename "$PWD")" \
+  if ! new=$(if [ -e "$doc" ]; then cat "$doc"; else echo null; fi | jq -s -c -L "$TABULARIUM_JQ" --arg host "$host" --arg repo "$REPO_KEY" \
     --arg author "${author:-tabularium}" --arg now "$now_iso" --arg cve "$cve" --argjson containers "$containers_json" \
     --arg package "$package" --arg justification "$justification" --arg later "$later" --arg reason "$reason" --argjson has_reason "$has_reason" '
     include "vex";
@@ -1597,38 +1736,47 @@ notify() {
 case "${1:-}" in
   last)
     shift
+    need_key
     last "$@"
     ;;
   record)
     shift
+    need_key
     record "$@"
     ;;
   freshness)
     shift
+    need_key
     freshness "$@"
     ;;
   sbom)
     shift
+    need_key
     sbom "$@"
     ;;
   cve)
     shift
+    need_key
     cve "$@"
     ;;
   status)
     shift
+    need_key
     status "$@"
     ;;
   urgent)
     shift
+    need_key
     urgent "$@"
     ;;
   except)
     shift
+    need_key
     except "$@"
     ;;
   notify)
     shift
+    [ -n "${TABULARIUM_NOTIFY:-}" ] || need_key
     notify "$@"
     ;;
   web)

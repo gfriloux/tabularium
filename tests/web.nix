@@ -19,8 +19,12 @@
       ${script}
       touch $out
     '';
-in {
-  web_matches_status = mkWeb "web-matches-status" ''
+  # The parity body; `dir` is the store directory of the repository, `slug` its directory in the site.
+  matches = {
+    dir,
+    slug,
+  }: ''
+    st=$TABULARIUM_STORE/${dir}
     # skitarii: a usable scan, then a later one with nothing to compare
     rec skitarii 20261107T213427Z ${C} ${S}
     fresh 20261107T215211Z "$main" "$behind"
@@ -71,9 +75,9 @@ in {
     unset states_extra
     # vex <host> <statements json array>: the OpenVEX document of a host (its product IRI ends with the host).
     vex() {
-      mkdir -p $TABULARIUM_STORE/nixos/vex
+      mkdir -p $st/vex
       jq -n --argjson s "$2" '{"@context": "https://openvex.dev/ns/v0.2.0", "@id": "https://example.org/vex", author: "t",
-        timestamp: "2026-11-01T00:00:00Z", version: 1, statements: $s}' >$TABULARIUM_STORE/nixos/vex/$1.openvex.json
+        timestamp: "2026-11-01T00:00:00Z", version: 1, statements: $s}' >$st/vex/$1.openvex.json
     }
     stmt() {
       jq -nc --arg h "$1" --arg c "$2" --arg n "$3" '{vulnerability: {name: $c}, products: [{"@id": "https://github.com/gfriloux/tabularium/products/host/\($h)"}]}
@@ -116,7 +120,7 @@ in {
     # (1 host, 2 deployed, 3 behind main, 4 urgent, 5 severe not exposed, 6 severe no image fix,
     # 7 exploited no fix, 8 excepted, 9 CVE, 10 fixed by deploy, 11 fixed by update, 12 scanned, 13 SBOM).
     cell() {
-      tr -d '\n' <$TMPDIR/site/index.html | sed 's/<tr/\n<tr/g' | grep "host/nixos/$1.html" \
+      tr -d '\n' <$TMPDIR/site/index.html | sed 's/<tr/\n<tr/g' | grep "host/${slug}/$1.html" \
         | sed 's/<\/tr>.*//' | awk -v n="$(($2 + 1))" 'BEGIN { RS = "<td" } NR == n' | sed 's/^[^>]*>//; s/<[^>]*>//g'
     }
     # urgent_col <host>: the urgent column of `tabularium status` (cells are separated by 2 spaces or more).
@@ -199,11 +203,11 @@ in {
     grep -Eq '^imaged +1 +0 +1 +0 +0 +2026-11-08 10:27 \[1 image not scanned\]$' urgent.txt
     grep -Eq '^imaged .* 2026-11-08 10:27 \[1 image not scanned\]$' status
     same imaged 12 '2026-11-08 10:27 [1 image not scanned]'
-    grep -q 'href="host/nixos/imaged.html#no-image-fix"' $TMPDIR/site/index.html
-    grep -q 'severe, no image fix (1; 1 the distribution will not fix)' $TMPDIR/site/host/nixos/imaged.html
-    grep -q 'web: openssl' $TMPDIR/site/host/nixos/imaged.html
-    grep -q '<td>libw</td>' $TMPDIR/site/host/nixos/imaged.html
-    grep -q 'containers: 3 images, 2 scanned, 1 not scanned (db: registry unreadable)' $TMPDIR/site/host/nixos/imaged.html
+    grep -q 'href="host/${slug}/imaged.html#no-image-fix"' $TMPDIR/site/index.html
+    grep -q 'severe, no image fix (1; 1 the distribution will not fix)' $TMPDIR/site/host/${slug}/imaged.html
+    grep -q 'web: openssl' $TMPDIR/site/host/${slug}/imaged.html
+    grep -q '<td>libw</td>' $TMPDIR/site/host/${slug}/imaged.html
+    grep -q 'containers: 3 images, 2 scanned, 1 not scanned (db: registry unreadable)' $TMPDIR/site/host/${slug}/imaged.html
     # Exceptions: `excepted` is the same in `urgent`, `status <host>` and the site.
     urgent_excepted() { grep -E "^$1 " urgent.txt | head -1 | awk -F ' {2,}' '{ print $6 }'; }
     for h in veiled lapsed wary; do
@@ -218,15 +222,15 @@ in {
     same lapsed 8 '0 [1 expired]'
     same lapsed 5 2
     same wary 8 0
-    grep -q 'href="host/nixos/veiled.html#excepted"' $TMPDIR/site/index.html
-    grep -q 'not affected (component_not_present)' $TMPDIR/site/host/nixos/veiled.html
-    grep -q 'later until 2026-11-20' $TMPDIR/site/host/nixos/veiled.html
-    grep -q 'exception expired 2026-11-01' $TMPDIR/site/host/nixos/lapsed.html
+    grep -q 'href="host/${slug}/veiled.html#excepted"' $TMPDIR/site/index.html
+    grep -q 'not affected (component_not_present)' $TMPDIR/site/host/${slug}/veiled.html
+    grep -q 'later until 2026-11-20' $TMPDIR/site/host/${slug}/veiled.html
+    grep -q 'exception expired 2026-11-01' $TMPDIR/site/host/${slug}/lapsed.html
     # A review date that passed after the export: status and the site read the figures as outdated.
     TABULARIUM_NOW=20261121T090000Z tabularium status >status-late
     TABULARIUM_NOW=20261121T090000Z tabularium web --out $TMPDIR/site-late >/dev/null
     cell_late() {
-      tr -d '\n' <$TMPDIR/site-late/index.html | sed 's/<tr/\n<tr/g' | grep "host/nixos/$1.html" \
+      tr -d '\n' <$TMPDIR/site-late/index.html | sed 's/<tr/\n<tr/g' | grep "host/${slug}/$1.html" \
         | sed 's/<\/tr>.*//' | awk -v n="$(($2 + 1))" 'BEGIN { RS = "<td" } NR == n' | sed 's/^[^>]*>//; s/<[^>]*>//g'
     }
     test "$(cell_late veiled 4)" = 'outdated (tabularium urgent)'
@@ -238,6 +242,28 @@ in {
     same clochette 10 '?'
     same clochette 11 '?'
   '';
+  # The remote gives the store key github.com/o/web: `status` itself reads github.com+o+web.
+  remote = ''
+    git remote add origin git@github.com:o/web.git
+  '';
+in {
+  web_matches_status = mkWeb "web-matches-status" (matches {
+    dir = "nixos";
+    slug = "nixos";
+  });
+
+  web_store_key = mkWeb "web-store-key" (remote
+    + matches {
+      dir = "github.com+o+web";
+      slug = "github.com_o_web";
+    }
+    + ''
+      grep -q '<h2>github.com/o/web</h2>' $TMPDIR/site/index.html
+      if grep -q 'github.com+o+web' $TMPDIR/site/index.html; then exit 1; fi
+      link=$(grep -o -m1 'href="host/[^"]*skitarii.html"' $TMPDIR/site/index.html | sed -n 1p)
+      test "$link" = 'href="host/github.com_o_web/skitarii.html"'
+      grep -q 'github.com/o/web' "$TMPDIR/site/host/github.com_o_web/skitarii.html"
+    '');
 
   web_usage = mkWeb "web-usage" ''
     set +e

@@ -244,3 +244,26 @@ fn fleet_marks_images_not_scanned() {
     let r = row(&index, "nixos", "skitarii");
     assert!(r.contains("6 images not scanned"), "{r}");
 }
+
+#[test]
+fn a_repository_key_is_shown_with_slashes_and_its_pages_are_linked() {
+    let f = Fixture::new();
+    f.record("github.com+o+web", "skitarii", "20261107T213427Z", C, S);
+    f.cve(
+        "github.com+o+web",
+        "skitarii",
+        "20261108T102706Z",
+        MAIN,
+        &states(S),
+        DEPLOY6,
+        UPDATE0,
+    );
+    let site = f.generate();
+    let index = site.read("index.html");
+    assert!(index.contains("<h2>github.com/o/web</h2>"), "{index}");
+    assert!(!index.contains("github.com+o+web"), "{index}");
+    let r = row(&index, "github.com_o_web", "skitarii");
+    assert!(r.contains("skitarii"), "{r}");
+    let page = site.read("host/github.com_o_web/skitarii.html");
+    assert!(page.contains("github.com/o/web"), "{page}");
+}

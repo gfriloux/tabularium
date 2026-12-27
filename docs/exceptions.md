@@ -71,7 +71,7 @@ Removing a statement, or changing one, is an edit of the file: by hand, or
 with `vexctl` (it keeps `status_notes`, where the review date lives).
 
 ```fish
-$EDITOR $TABULARIUM_STORE/nixos/vex/skitarii.openvex.json
+$EDITOR $TABULARIUM_STORE/github.com+o+web/vex/skitarii.openvex.json
 tabularium except skitarii --list
 tabularium urgent skitarii
 ```

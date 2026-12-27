@@ -38,6 +38,7 @@ Paths and formats of what is written: [store.md](store.md).
 | Variable | Effect |
 |---|---|
 | `TABULARIUM_STORE` | Store directory, default `$HOME/.tabularium` |
+| `TABULARIUM_REPO` | Key of the repository instead of the one deduced from `origin`, e.g. `alpha/web`. See [store.md](store.md) |
 | `GITHUB_TOKEN` | Optional. Without it the GitHub API allows 60 requests per hour |
 | `TABULARIUM_NOW` | Overrides the clock (`YYYYMMDDTHHMMSSZ`). Tests only |
 
@@ -290,7 +291,7 @@ The site shows vulnerability data: do not publish it.
 | Code | Command | Meaning |
 |---|---|---|
 | 0 | all | Done. For `freshness` and `cve`: an export was written, possibly partial |
-| 1 | all | No record, no `main`, no `flake.lock` on `main`, unreadable file, refused output directory |
+| 1 | all | No record, no `main`, no `flake.lock` on `main`, unreadable file, refused output directory, not in a git checkout or no usable key (`web` excepted), the store of this repository still under its old directory name ([store.md](store.md)) |
 | 2 | `record`, `sbom` | Dirty tree, dirty record |
 | 3 | `record` | The file already exists |
 | 4 | `record` | The tree changed during the deploy, not recorded |
@@ -306,7 +307,7 @@ The site shows vulnerability data: do not publish it.
 | Limit | Effect |
 |---|---|
 | Deployed is not booted | After a `switch` the old kernel runs until reboot; tabularium cannot tell |
-| Store keyed by the checkout's directory name | Renaming the checkout, or a second clone under another name, starts an empty history |
+| Store keyed by the `origin` remote | Renaming or moving the repository, or an ssh host alias, changes the key: an empty history until `mv` or `TABULARIUM_REPO` ([store.md](store.md)) |
 | `update` state | Inputs that are not `github` stay as locked; a private repository needs `GITHUB_TOKEN`; builds more often than `main`'s state |
 | `freshness` | Root nixpkgs inputs only; `nixpkgs-unstable` and `-small` branches not handled |
 | Images built by Nix, private registries | Not scanned |
