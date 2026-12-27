@@ -1,0 +1,182 @@
+# The key of the repository (`repo_key`): the store directory and the `repository` field of the exports.
+{pkgs}: let
+  inherit (import ./lib.nix {inherit pkgs;}) mkTest;
+  inherit (import ./store-helpers.nix {inherit pkgs;}) deploy6;
+  prelude = import ./urgent-prelude.nix {inherit pkgs;};
+  # key_of <origin url or "">: records in an empty store, prints the key of the export, checks it names the directory.
+  keyOf = ''
+    key_of() {
+      rm -rf "$TABULARIUM_STORE"
+      git remote remove origin 2>/dev/null || true
+      [ -z "$1" ] || git remote add origin "$1"
+      tabularium record clochette --no-sbom -- true >/dev/null
+      f=$(find "$TABULARIUM_STORE" -path '*/deployments/clochette/*.json')
+      [ "$(dirname "$(dirname "$(dirname "$f")")")" = "$TABULARIUM_STORE/$(jq -r .predicate.repository "$f" | tr / +)" ]
+      jq -r .predicate.repository "$f"
+    }
+    # refused <exit code> <stderr line>: the run failed with that code and that one line, nothing was written.
+    refused() {
+      [ "$rc" = "$1" ]
+      [ "$(cat err)" = "$2" ]
+      [ "$(find "$TABULARIUM_STORE" -type f 2>/dev/null | wc -l)" = 0 ]
+    }
+  '';
+  mk = name: script:
+    mkTest name ''
+      ${keyOf}
+      ${script}
+    '';
+in {
+  store_key_forms = mk "store-key-forms" ''
+    [ "$(key_of git@github.com:o/Web.git)" = github.com/o/web ]
+    [ "$(key_of github.com:o/web)" = github.com/o/web ]
+    [ "$(key_of git@h.example:/srv/git/web.git)" = h.example/srv/git/web ]
+    [ "$(key_of ssh://git@h.example:2222/o/web.git)" = h.example/o/web ]
+    [ "$(key_of https://u:secret@github.com/o/web/)" = github.com/o/web ]
+    [ "$(key_of https://gitlab.example/g/sub/web.git)" = gitlab.example/g/sub/web ]
+    [ "$(key_of git://h.example/o/web)" = h.example/o/web ]
+    [ "$(key_of "")" = nixos ]
+    for local in /srv/git/web.git ../web web file:///srv/git/web; do
+      [ "$(key_of "$local")" = nixos ]
+    done
+  '';
+
+  store_key_secret = mk "store-key-secret" ''
+    key_of https://u:secret@github.com/o/web/ >/dev/null 2>err
+    absent secret err
+    if grep -rq secret "$TABULARIUM_STORE"; then exit 1; fi
+    if find "$TABULARIUM_STORE" -name '*secret*' | grep -q .; then exit 1; fi
+    # also in the refusal of an address with no usable key
+    git remote set-url origin 'https://u:secret@h.example/o/we b'
+    rc=0
+    tabularium last clochette 2>err || rc=$?
+    [ "$rc" = 1 ]
+    absent secret err
+    absent 'we b' err
+  '';
+
+  store_key_override = mk "store-key-override" ''
+    git remote add origin git@github.com:o/web.git
+    export TABULARIUM_REPO=example.org/a/b
+    tabularium record clochette --no-sbom -- true
+    [ -d "$TABULARIUM_STORE/example.org+a+b/deployments/clochette" ]
+    f=$(find "$TABULARIUM_STORE" -name '*.json')
+    [ "$(jq -r .predicate.repository "$f")" = example.org/a/b ]
+    rm -rf "$TABULARIUM_STORE"
+    for bad in ../x .x/y a//b a/b/ "$(printf 'a\001b')" "$(printf 'a%.0s' $(seq 257))"; do
+      rc=0
+      TABULARIUM_REPO=$bad tabularium record clochette --no-sbom -- touch "$TMPDIR/ran" 2>err || rc=$?
+      [ "$rc" = 1 ]
+      [ ! -e "$TMPDIR/ran" ]
+      [ ! -e "$TABULARIUM_STORE" ]
+    done
+    # a value that is valid as it is stays as it is, uppercase included
+    TABULARIUM_REPO=Ex.Org/A tabularium record clochette --no-sbom -- true
+    [ -d "$TABULARIUM_STORE/Ex.Org+A" ]
+  '';
+
+  store_key_unusable = mk "store-key-unusable" ''
+    for bad in 'ssh://[::1]/o/web' 'ssh://h/~u/web' 'https://h/o/we b' 'https://h/o/web?x=1'; do
+      rm -rf "$TABULARIUM_STORE"
+      git remote remove origin 2>/dev/null || true
+      git remote add origin "$bad"
+      rc=0
+      tabularium record clochette --no-sbom -- touch "$TMPDIR/ran" 2>err || rc=$?
+      refused 1 'tabularium: the origin remote gives no usable key, set TABULARIUM_REPO'
+      [ ! -e "$TMPDIR/ran" ]
+    done
+    # the override rescues it
+    TABULARIUM_REPO=h.example/o/web tabularium record clochette --no-sbom -- true
+    [ -d "$TABULARIUM_STORE/h.example+o+web" ]
+  '';
+
+  store_key_subdirectory = mk "store-key-subdirectory" ''
+    git remote add origin git@github.com:o/web.git
+    tabularium record clochette --no-sbom -- true
+    mkdir sub
+    cd sub
+    tabularium last clochette | grep -q "$(git rev-parse HEAD)"
+    git commit -q --allow-empty -m two
+    TABULARIUM_NOW=20261108T100000Z tabularium record clochette --no-sbom -- true
+    [ "$(ls "$TABULARIUM_STORE")" = github.com+o+web ]
+    [ "$(find "$TABULARIUM_STORE" -name '*.json' | wc -l)" = 2 ]
+    for f in $(find "$TABULARIUM_STORE" -name '*.json'); do
+      [ "$(jq -r .predicate.repository "$f")" = github.com/o/web ]
+    done
+  '';
+
+  store_key_worktree = mk "store-key-worktree" ''
+    git worktree add -q ../wt
+    cd ../wt
+    [ "$(key_of "")" = nixos ]
+    [ "$(key_of git@github.com:o/web.git)" = github.com/o/web ]
+  '';
+
+  store_key_outside = mk "store-key-outside" ''
+    cd "$TMPDIR"
+    rc=0
+    tabularium last clochette 2>err || rc=$?
+    [ "$rc" = 1 ]
+    [ "$(cat err)" = 'tabularium: not in a git checkout' ]
+    rc=0
+    TABULARIUM_REPO=a/b tabularium last clochette 2>err || rc=$?
+    [ "$rc" = 1 ]
+    [ "$(cat err)" = 'tabularium: not in a git checkout' ]
+  '';
+
+  store_key_notify_test = mk "store-key-notify-test" ''
+    # notify --test with an explicit file needs no key, even outside a checkout
+    cd "$TMPDIR"
+    echo '[{"name":"m","type":"mail","to":"a@example.org"}]' >notify.json
+    rc=0
+    TABULARIUM_NOTIFY=$TMPDIR/notify.json tabularium notify --test m >out 2>err || rc=$?
+    absent 'not in a git checkout' err
+    [ ! -e "$TABULARIUM_STORE" ]
+  '';
+
+  store_key_freshness = mk "store-key-freshness" ''
+    git remote add origin git@github.com:o/web.git
+    lock nixpkgs aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1000000 nixos-unstable
+    git add flake.lock && git commit -qm lock
+    tabularium freshness >out
+    f=$(find "$TABULARIUM_STORE/github.com+o+web/freshness" -name '*.json')
+    [ "$(jq -r .predicate.repository "$f")" = github.com/o/web ]
+  '';
+
+  store_key_cve = mk "store-key-cve" ''
+    export FAKE_VULNX=$TMPDIR/vulnx FAKE_NIX_TOPLEVELS=$TMPDIR/top FAKE_NIX_IMPORTANT=$TMPDIR/imp
+    export FAKE_NIX_EXPOSURE=$TMPDIR/exposure FAKE_NIX_CLOSURE=$TMPDIR/closure
+    mkdir -p $FAKE_VULNX $FAKE_NIX_TOPLEVELS $FAKE_NIX_IMPORTANT $FAKE_NIX_EXPOSURE $FAKE_NIX_CLOSURE
+    git remote add origin git@github.com:o/web.git
+    lock nixpkgs aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1000000 nixos-unstable
+    git add flake.lock && git commit -qm lock
+    tabularium record clochette --no-sbom -- true
+    git commit -q --allow-empty -m next
+    echo /nix/store/22222222222222222222222222222222-nixos-system-clochette >$FAKE_NIX_TOPLEVELS/"$(git rev-parse main)"
+    tabularium cve clochette --no-build >out 2>err
+    f=$(find "$TABULARIUM_STORE/github.com+o+web/cve/clochette" -name '*.json')
+    [ "$(jq -r .predicate.repository "$f")" = github.com/o/web ]
+  '';
+
+  store_key_urgent = mkTest "store-key-urgent" ''
+    ${prelude}
+    git remote add origin git@github.com:o/web.git
+    st=$TABULARIUM_STORE/github.com+o+web
+    skitarii ${pkgs.lib.escapeShellArg deploy6}
+    kev $TMPDIR/kev.json CVE-2026-999
+    export FAKE_KEV=$TMPDIR/kev.json
+    run urgent
+    [ $rc = 0 ]
+    [ "$(jq -r .predicate.repository $st/urgency/20261109T120000Z.json)" = github.com/o/web ]
+    [ ! -e $TABULARIUM_STORE/nixos ]
+  '';
+
+  store_key_except = mkTest "store-key-except" ''
+    ${prelude}
+    git remote add origin git@github.com:o/web.git
+    st=$TABULARIUM_STORE/github.com+o+web
+    skitarii ${pkgs.lib.escapeShellArg deploy6}
+    tabularium except skitarii CVE-2026-1 --not-affected component_not_present >/dev/null
+    jq -e '."@id" | test("/vex/github.com/o/web/skitarii$")' $st/vex/skitarii.openvex.json
+  '';
+}
