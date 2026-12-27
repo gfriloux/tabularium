@@ -40,7 +40,7 @@ valid_key() {
 # slashes and one .git dropped, lowercased); else the directory name of the main checkout.
 # Nothing of the remote is ever printed. Returns 1 with a message on stderr when there is no usable key.
 repo_key() {
-  local LC_ALL=C common top url rest authority host path key # ASCII only: same key in every locale
+  local LC_ALL=C common url rest authority host path key # ASCII only: same key in every locale
   if ! common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
     echo "tabularium: not in a git checkout" >&2
     return 1
@@ -90,12 +90,22 @@ repo_key() {
     printf '%s' "$key"
     return 0
   fi
-  if [ "$(basename "$common")" = .git ]; then
-    basename "$(dirname "$common")"
-  elif top=$(git rev-parse --show-toplevel 2>/dev/null); then
-    basename "$top"
-  else
+  if ! main_checkout_name; then
     echo "tabularium: not in a git checkout" >&2
+    return 1
+  fi
+}
+
+# main_checkout_name: prints the directory name of the main checkout (the parent of a .git common directory,
+# else the working tree's own name), without a newline. Returns 1 outside a checkout.
+main_checkout_name() {
+  local common top
+  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  if [ "$(basename "$common")" = .git ]; then
+    printf '%s' "$(basename "$(dirname "$common")")"
+  elif top=$(git rev-parse --show-toplevel 2>/dev/null); then
+    printf '%s' "$(basename "$top")"
+  else
     return 1
   fi
 }
@@ -119,32 +129,43 @@ quote_path() {
   fi
 }
 
-# old_store_check: stops the run (exit 1) while the store of this repository still sits under the checkout's name.
-# That directory counts only when its newest record names a commit this clone has; anything else is another repository's.
+# old_store_candidate <dir>: succeeds when <dir> is a store directory of this repository, i.e. the newest record
+# of its deployments (walked from the newest name down) that names a commit this clone has.
+old_store_candidate() {
+  local file commit
+  [ -d "$1/deployments" ] || return 1
+  while IFS= read -r file; do
+    commit=$(jq -r '.predicate.gitCommit // empty | strings' "$file" 2>/dev/null) || continue
+    [[ $commit =~ ^[0-9a-f]{40}$ ]] || continue
+    git cat-file -e "$commit^{commit}" 2>/dev/null
+    return
+  done < <(find "$1/deployments" -mindepth 2 -maxdepth 2 -type f -name '*.json' -printf '%f\t%p\n' 2>/dev/null | sort -r | cut -f2- || true)
+  return 1
+}
+
+# old_store_check: stops the run (exit 1) while the store of this repository still sits under a checkout's name:
+# the working tree's, then the main checkout's. A directory counts only when old_store_candidate recognises it.
 old_store_check() {
-  local root old new top file commit
+  local root old new top name
   root=${TABULARIUM_STORE:-$HOME/.tabularium}
-  top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
-  old=$root/$(basename "$top")
   new=$(store)
-  [ "$old" != "$new" ] || return 0
-  [ -d "$old/deployments" ] || return 0
-  file=$(find "$old/deployments" -mindepth 2 -maxdepth 2 -type f -name '*.json' -printf '%f\t%p\n' 2>/dev/null | sort | tail -n 1 | cut -f2-) || file=""
-  [ -n "$file" ] || return 0
-  commit=$(jq -r '.predicate.gitCommit // empty | strings' "$file" 2>/dev/null) || return 0
-  [[ $commit =~ ^[0-9a-f]{40}$ ]] || return 0
-  git cat-file -e "$commit^{commit}" 2>/dev/null || return 0
-  {
-    echo "tabularium: the store of this repository moved"
-    echo "  from: $old"
-    echo "  to:   $new"
-    if [ -e "$new" ]; then
-      echo "  merge the first into the second by hand, then remove it"
-    else
-      echo "  run:  mv $(quote_path "$old") $(quote_path "$new")"
-    fi
-  } >&2
-  exit 1
+  top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
+  for name in "$(basename "$top")" "$(main_checkout_name || true)"; do
+    old=$root/$name
+    [ -n "$name" ] && [ "$old" != "$new" ] || continue
+    old_store_candidate "$old" || continue
+    {
+      echo "tabularium: the store of this repository moved"
+      echo "  from: $old"
+      echo "  to:   $new"
+      if [ -e "$new" ]; then
+        echo "  merge the first into the second by hand, then remove it"
+      else
+        echo "  run:  mv $(quote_path "$old") $(quote_path "$new")"
+      fi
+    } >&2
+    exit 1
+  done
 }
 
 # sha256 (hex) of the NAR of a valid store path.

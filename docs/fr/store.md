@@ -18,7 +18,7 @@ chaque clone et chaque worktree.
 |---|---|---|
 | `TABULARIUM_REPO` défini | Sa valeur telle quelle | `alpha/web` donne `alpha+web` |
 | Le remote `origin` (`git config --get remote.origin.url`) est une adresse réseau | Hôte et chemin, identifiant et port retirés, barres et un `.git` retirés, en minuscules | `git@github.com:o/Web.git` donne `github.com+o+web` |
-| Pas d'`origin`, ou un chemin local (`/x`, `../x`, `x`, `file://…`) | Nom du répertoire du checkout principal (un worktree lié prend le nom du checkout principal) | `web` |
+| Pas d'`origin`, ou un chemin local (`/x`, `../x`, `x`, `file://…`) | Nom du répertoire du checkout principal (un worktree lié d'un clone normal prend le nom du checkout principal ; les worktrees d'un dépôt nu sans `origin` prennent chacun le nom de leur propre répertoire) | `web` |
 
 | Point | Comportement |
 |---|---|
@@ -27,7 +27,7 @@ chaque clone et chaque worktree.
 | Invalide | Code 1 : `tabularium: TABULARIUM_REPO is not a valid key`, ou `tabularium: the origin remote gives no usable key, set TABULARIUM_REPO` (rien de l'adresse n'est affiché) |
 | Hors d'un checkout git | Code 1 : `tabularium: not in a git checkout`, même avec `TABULARIUM_REPO` défini |
 | Adresse réseau | `ssh://`, `git://`, `http://`, `https://`, `git+ssh://`, `ssh+git://`, ou la forme scp `[user@]host:path` |
-| Identifiants | Jamais écrits dans le store, un export ou un message |
+| Identifiants | L'identifiant et le port sont retirés, jamais écrits dans le store, un export ou un message. Un secret placé dans le chemin de l'adresse n'est pas détecté et entre dans la clé : définir `TABULARIUM_REPO` |
 | `web` | N'a pas besoin de clé : liste chaque répertoire du store, `+` affiché `/` |
 
 ```fish
@@ -66,27 +66,34 @@ tabularium: the store of this repository moved
 
 | Point | Comportement |
 |---|---|
-| Ancien répertoire | `$TABULARIUM_STORE/<nom de la racine du checkout>`, quand son enregistrement le plus récent nomme un commit que ce clone possède ; tout autre répertoire (sans enregistrement, commit inconnu, pas du JSON) est celui d'un autre dépôt et reste intact |
+| Ancien répertoire | `$TABULARIUM_STORE/<nom>` pour deux noms, la racine de l'arbre de travail d'abord, puis le checkout principal (ils diffèrent dans un worktree lié), quand l'enregistrement le plus récent de son `deployments/` qui nomme un commit (40 caractères hexadécimaux) en nomme un que ce clone possède ; un fichier qui n'est pas un enregistrement est ignoré ; tout autre répertoire (sans enregistrement, commit inconnu) est celui d'un autre dépôt et reste intact. Le premier reconnu est nommé ; le second vient au lancement suivant |
 | Non concernés | `web`, `notify --test` avec `TABULARIUM_NOTIFY` défini |
 | Le nouveau répertoire existe déjà | La dernière ligne est `merge the first into the second by hand, then remove it` |
 | tabularium | Ne déplace rien lui-même |
+| Revient à chaque lancement | Un autre checkout du même dépôt continue d'écrire un répertoire nommé comme ce checkout (un clone sans `origin`, ou avec un chemin local comme `origin`) : donner la même clé aux deux avec `TABULARIUM_REPO` |
+| Déploiement | Un consommateur qui épingle tabularium continue d'écrire l'ancien répertoire jusqu'à la mise à jour de son lock : mettre à jour le lock et déplacer le répertoire en une seule étape |
 
 Fusionner deux répertoires à la main (deux anciens clones d'un même dépôt, ou
 un ancien répertoire et un store déjà commencé sous la clé) :
 
 ```fish
-cp -rn ~/.tabularium/web2/. ~/.tabularium/github.com+o+web/
+cp -r --update=none ~/.tabularium/web2/. ~/.tabularium/github.com+o+web/
 diff -rq ~/.tabularium/web2 ~/.tabularium/github.com+o+web
-rm -r ~/.tabularium/web2
 ```
 
-`cp -rn` garde le fichier déjà présent. Enregistrements et exports portent un
-horodatage dans leur nom : ils ne se heurtent que sur un même nom (même hôte,
-même seconde). `diff -rq` liste ce que la copie a laissé : `Files … differ`
-pour un nom présent des deux côtés avec un autre contenu, et rien ne doit
-afficher `Only in …web2`. Les fichiers qui peuvent différer sont
+`--update=none` garde le fichier déjà présent. Enregistrements et exports
+portent un horodatage dans leur nom : ils ne se heurtent que sur un même nom
+(même hôte, même seconde). `diff -rq` liste ce que la copie a laissé :
+`Files … differ` pour un nom présent des deux côtés avec un autre contenu. Des
+lignes `Only in <new>` sont normales ; aucune ligne ne doit afficher
+`Only in …web2`. Les fichiers qui peuvent différer sont
 `vex/<host>.openvex.json`, `notify.json` et `notify/` (et les caches `sbom/`,
-même nom, en général même contenu) : les fusionner à la main avant le `rm`.
+même nom, en général même contenu) : les fusionner à la main. Ensuite, et
+seulement alors :
+
+```fish
+rm -r ~/.tabularium/web2
+```
 
 ## Formats
 

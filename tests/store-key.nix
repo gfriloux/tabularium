@@ -329,4 +329,44 @@ in {
     [ "$(sed -n 2p err)" = "  from: $TABULARIUM_STORE/wt" ]
     [ "$(sed -n 3p err)" = "  to:   $TABULARIUM_STORE/nixos" ]
   '';
+
+  # A linked worktree of a clone with origin: the old directory is the main checkout's name.
+  store_key_old_store_worktree_main = mk "store-key-old-store-worktree-main" ''
+    tabularium record clochette --no-sbom -- true
+    git remote add origin git@github.com:o/web.git
+    git worktree add -q ../wt
+    cd ../wt
+    from=$TABULARIUM_STORE/nixos
+    to=$TABULARIUM_STORE/github.com+o+web
+    want=$(printf '%s\n' 'tabularium: the store of this repository moved' "  from: $from" "  to:   $to" "  run:  mv $from $to")
+    rc=0
+    tabularium last clochette >out 2>err || rc=$?
+    [ "$rc" = 1 ]
+    [ "$(cat err)" = "$want" ]
+    rc=0
+    tabularium record clochette --no-sbom -- touch "$TMPDIR/ran" >out 2>err || rc=$?
+    [ "$rc" = 1 ]
+    [ ! -e "$TMPDIR/ran" ]
+    [ "$(cat err)" = "$want" ]
+    [ ! -e "$to" ]
+  '';
+
+  # A newest file that is not a record does not hide the old store; an unreadable subdirectory neither.
+  store_key_old_store_stray = mk "store-key-old-store-stray" ''
+    tabularium record clochette --no-sbom -- true
+    git remote add origin git@github.com:o/web.git
+    printf '{' >"$TABULARIUM_STORE/nixos/deployments/clochette/zzz.json"
+    rc=0
+    tabularium last clochette >out 2>err || rc=$?
+    [ "$rc" = 1 ]
+    [ "$(head -n 1 err)" = 'tabularium: the store of this repository moved' ]
+    rm "$TABULARIUM_STORE/nixos/deployments/clochette/zzz.json"
+    mkdir "$TABULARIUM_STORE/nixos/deployments/locked"
+    chmod 000 "$TABULARIUM_STORE/nixos/deployments/locked"
+    rc=0
+    tabularium last clochette >out 2>err || rc=$?
+    chmod 755 "$TABULARIUM_STORE/nixos/deployments/locked"
+    [ "$rc" = 1 ]
+    [ "$(head -n 1 err)" = 'tabularium: the store of this repository moved' ]
+  '';
 }

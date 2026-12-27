@@ -18,7 +18,7 @@ in every clone and worktree.
 |---|---|---|
 | `TABULARIUM_REPO` set | Its value as it is | `alpha/web` gives `alpha+web` |
 | `origin` remote (`git config --get remote.origin.url`) is a network address | Host and path, userinfo and port dropped, slashes and one `.git` dropped, lowercased | `git@github.com:o/Web.git` gives `github.com+o+web` |
-| No `origin`, or a local path (`/x`, `../x`, `x`, `file://…`) | Directory name of the main checkout (a linked worktree gets the main checkout's name) | `web` |
+| No `origin`, or a local path (`/x`, `../x`, `x`, `file://…`) | Directory name of the main checkout (a linked worktree of a normal clone gets the main checkout's name; worktrees of a bare repository without `origin` each take their own directory name) | `web` |
 
 | Point | Behaviour |
 |---|---|
@@ -27,7 +27,7 @@ in every clone and worktree.
 | Invalid | Exit 1: `tabularium: TABULARIUM_REPO is not a valid key`, or `tabularium: the origin remote gives no usable key, set TABULARIUM_REPO` (nothing of the address is printed) |
 | Outside a git checkout | Exit 1: `tabularium: not in a git checkout`, even with `TABULARIUM_REPO` set |
 | Network address | `ssh://`, `git://`, `http://`, `https://`, `git+ssh://`, `ssh+git://`, or the scp form `[user@]host:path` |
-| Credentials | Never written to the store, an export or a message |
+| Credentials | Userinfo and port are dropped, never written to the store, an export or a message. A secret placed in the path of the address is not detected and becomes part of the key: set `TABULARIUM_REPO` |
 | `web` | Needs no key: lists every directory of the store, `+` shown as `/` |
 
 ```fish
@@ -65,27 +65,32 @@ tabularium: the store of this repository moved
 
 | Point | Behaviour |
 |---|---|
-| Old directory | `$TABULARIUM_STORE/<name of the checkout's root>`, when its newest record names a commit this clone has; any other directory (no record, unknown commit, not JSON) is another repository's and left alone |
+| Old directory | `$TABULARIUM_STORE/<name>` for two names, the working tree's root first, then the main checkout's (they differ in a linked worktree), when the newest record of its `deployments/` that names a commit (40 hex characters) names one this clone has; a file that is not a record is skipped; any other directory (no record, unknown commit) is another repository's and left alone. The first one recognised is named; the second comes at the next run |
 | Not concerned | `web`, `notify --test` with `TABULARIUM_NOTIFY` set |
 | New directory already exists | The last line is `merge the first into the second by hand, then remove it` |
 | tabularium | Moves nothing itself |
+| Comes back at every run | Another checkout of the same repository keeps writing a directory named like this checkout (a clone without `origin`, or with a local path as `origin`): give both the same key with `TABULARIUM_REPO` |
+| Rollout | A consumer that pins tabularium keeps writing the old directory until its lock is updated: update the lock and move the directory in the same step |
 
 Merge two directories by hand (two old clones of one repository, or an old
 directory and a store already started under the key):
 
 ```fish
-cp -rn ~/.tabularium/web2/. ~/.tabularium/github.com+o+web/
+cp -r --update=none ~/.tabularium/web2/. ~/.tabularium/github.com+o+web/
 diff -rq ~/.tabularium/web2 ~/.tabularium/github.com+o+web
-rm -r ~/.tabularium/web2
 ```
 
-`cp -rn` keeps the file already there. Records and exports carry a timestamp
-in their name: they collide only on the same name (same host, same second).
-`diff -rq` lists what the copy dropped: `Files … differ` for a name on both
-sides with another content, and nothing may read `Only in …web2`. The files
-that can differ are `vex/<host>.openvex.json`, `notify.json` and `notify/`
-(and the `sbom/` caches, same name, usually same content): merge those by hand
-before the `rm`.
+`--update=none` keeps the file already there. Records and exports carry a
+timestamp in their name: they collide only on the same name (same host, same
+second). `diff -rq` lists what the copy dropped: `Files … differ` for a name on
+both sides with another content. `Only in <new>` lines are expected; no line
+may read `Only in …web2`. The files that can differ are
+`vex/<host>.openvex.json`, `notify.json` and `notify/` (and the `sbom/` caches,
+same name, usually same content): merge those by hand. Then, and only then:
+
+```fish
+rm -r ~/.tabularium/web2
+```
 
 ## Formats
 

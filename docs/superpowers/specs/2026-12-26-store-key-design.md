@@ -93,11 +93,17 @@ with a dot is a repository. Its name, for display, is the directory's with
 
 ### A store of the old shape
 
-The old directory of this repository is `$TABULARIUM_STORE/<directory name
-of the root of the working tree>`, when the key is not that name and the
-commit of its newest deployment record exists in this clone
-(`git cat-file -e`). A directory without a readable record, or whose commit
-is unknown here, belongs to another repository and is left alone.
+The old directory of this repository is `$TABULARIUM_STORE/<name>` for two
+candidate names, in this order: the directory name of the root of the working
+tree, then the name of the main checkout (the one `repo_key` falls back on;
+they differ in a linked worktree). A candidate counts when it is not the key's
+directory and the first record of its `deployments/` that names a commit
+(`predicate.gitCommit`, 40 hex characters), walked from the newest file name
+down, names a commit that exists in this clone (`git cat-file -e`). A file that
+is not a record is skipped. A directory without such a record, or whose commit
+is unknown here, belongs to another repository and is left alone. The first
+candidate recognised is the one named; the second is reported at the next run,
+once the first is moved.
 
 When there is one, every command that reads or writes the repository's
 store stops, exit 1, at the dispatch, before the command's own checks, usage
@@ -161,6 +167,13 @@ a document already written keeps its own. Predicate types stay `v0.1`.
 - Site paths are slugs of the name, as today: two names can give one slug.
 - The owner's store has to be moved once, and a second old directory of the
   same repository merged into it.
+- Worktrees of a bare repository without `origin` each key by their own
+  directory name; only a normal clone gives them the main checkout's name.
+- A directory name is not validated: a checkout named with a `+` and no
+  `origin` is shown by the site with a `/` in its place.
+- Only userinfo and port are dropped from the address: a secret placed in its
+  path is not detected and becomes part of the key (`TABULARIUM_REPO` avoids
+  it).
 
 ## Amended while building
 
@@ -174,3 +187,4 @@ a document already written keeps its own. Predicate types stay `v0.1`.
 | `file://` is a local path although a `:` comes before the first `/` | It names a path, not a host: the key is the checkout's name |
 | Paths of the `run:` line are single-quoted when they hold a character outside `[A-Za-z0-9_./+-]` | The line is meant to be pasted |
 | A newest record that is not JSON, or whose `gitCommit` is not 40 hex characters, counts as another repository's | The old directory is recognised by a commit this clone has; nothing else proves it is ours |
+| Two candidates (the working tree's name, then the main checkout's), and the record is the first, from the newest file name down, with a 40 hex `gitCommit`; what `find` printed is kept when it exits non-zero | Found by the whole-branch review: a worktree run missed the main checkout's directory; a stray newest file (`latest.json`) or one unreadable subdirectory silently skipped the refusal |
