@@ -76,11 +76,13 @@ Merge two directories by hand (two old clones of one repository, or an old
 directory and a store already started under the key):
 
 ```fish
-cp -r --update=none ~/.tabularium/web2/. ~/.tabularium/github.com+o+web/
-diff -rq ~/.tabularium/web2 ~/.tabularium/github.com+o+web
+command cp -r --update=none ~/.tabularium/web2/. ~/.tabularium/github.com+o+web/
+LC_ALL=C diff -rq ~/.tabularium/web2 ~/.tabularium/github.com+o+web
 ```
 
-`--update=none` keeps the file already there. Records and exports carry a
+`command` skips a shell alias of `cp` or `rm`; `LC_ALL=C` keeps the messages of
+`diff` in English, as quoted below. `--update=none` (coreutils 9.3 or later)
+keeps the file already there. Records and exports carry a
 timestamp in their name: they collide only on the same name (same host, same
 second). `diff -rq` lists what the copy dropped: `Files … differ` for a name on
 both sides with another content. `Only in <new>` lines are expected; no line
@@ -89,7 +91,7 @@ may read `Only in …web2`. The files that can differ are
 same name, usually same content): merge those by hand. Then, and only then:
 
 ```fish
-rm -r ~/.tabularium/web2
+command rm -r ~/.tabularium/web2
 ```
 
 ## Formats

@@ -77,11 +77,13 @@ Fusionner deux répertoires à la main (deux anciens clones d'un même dépôt, 
 un ancien répertoire et un store déjà commencé sous la clé) :
 
 ```fish
-cp -r --update=none ~/.tabularium/web2/. ~/.tabularium/github.com+o+web/
-diff -rq ~/.tabularium/web2 ~/.tabularium/github.com+o+web
+command cp -r --update=none ~/.tabularium/web2/. ~/.tabularium/github.com+o+web/
+LC_ALL=C diff -rq ~/.tabularium/web2 ~/.tabularium/github.com+o+web
 ```
 
-`--update=none` garde le fichier déjà présent. Enregistrements et exports
+`command` contourne un alias de `cp` ou de `rm` ; `LC_ALL=C` garde les messages
+de `diff` en anglais, tels que cités ci-dessous. `--update=none` (coreutils 9.3
+ou plus) garde le fichier déjà présent. Enregistrements et exports
 portent un horodatage dans leur nom : ils ne se heurtent que sur un même nom
 (même hôte, même seconde). `diff -rq` liste ce que la copie a laissé :
 `Files … differ` pour un nom présent des deux côtés avec un autre contenu. Des
@@ -92,7 +94,7 @@ même nom, en général même contenu) : les fusionner à la main. Ensuite, et
 seulement alors :
 
 ```fish
-rm -r ~/.tabularium/web2
+command rm -r ~/.tabularium/web2
 ```
 
 ## Formats
