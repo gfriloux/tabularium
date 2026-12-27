@@ -7,10 +7,11 @@ tabularium freshness
 tabularium sbom <host> [--build]
 tabularium cve <host> [--no-build] [--osv] [--no-images]
 tabularium status [<host>]
-tabularium urgent [<host>]
+tabularium urgent [<host>] [--notify]
 tabularium except <host> <CVE> [--container <name>]... [--package <name>] --not-affected <justification> [--reason <text>]
 tabularium except <host> <CVE> [--container <name>]... [--package <name>] --later <YYYY-MM-DD> --reason <text>
 tabularium except <host> --list
+tabularium notify --test [<name>]
 tabularium web [--out <dir>]
 ```
 
@@ -26,9 +27,10 @@ affiche cet usage et sort en 64.
 | `freshness` | `flake.lock` de `main`, les enregistrements | un export freshness | oui | API GitHub |
 | `sbom` | le dernier enregistrement | un SBOM, une fois par commit | oui | aucun |
 | `cve` | le dernier enregistrement, `main` | un export cve, des inventaires d'images | oui | API GitHub, bases de vulnérabilités, registres d'images ; api.osv.dev seulement avec `--osv` |
-| `urgent` | les exports cve, les exceptions | un export d'urgence | non | téléchargement de CISA KEV, en cache 24 h |
+| `urgent` | les exports cve, les exceptions, les états vus | un export d'urgence, les états vus | non | téléchargement de CISA KEV, en cache 24 h ; les canaux avec `--notify` |
 | `status` | les exports | rien | non | aucun |
 | `except` | le dernier enregistrement, l'export d'urgence | le document OpenVEX de l'hôte | non | aucun |
+| `notify` | `notify.json` | rien | non | les canaux |
 | `web` | tout le store | un site statique | non | aucun |
 
 Chemins et formats de ce qui est écrit : [store.md](store.md).
@@ -39,6 +41,7 @@ Chemins et formats de ce qui est écrit : [store.md](store.md).
 |---|---|
 | `TABULARIUM_STORE` | Répertoire du store, par défaut `$HOME/.tabularium` |
 | `TABULARIUM_REPO` | Clé du dépôt à la place de celle déduite d'`origin`, p. ex. `alpha/web`. Voir [store.md](store.md) |
+| `TABULARIUM_NOTIFY` | Chemin de `notify.json`, par défaut `$TABULARIUM_STORE/<repo>/notify.json`. Voir [notify.md](notify.md) |
 | `GITHUB_TOKEN` | Facultatif. Sans lui l'API GitHub autorise 60 requêtes par heure |
 | `TABULARIUM_NOW` | Remplace l'horloge (`YYYYMMDDTHHMMSSZ`). Tests uniquement |
 
@@ -189,6 +192,7 @@ Exposition : [exposure.md](exposure.md). Images, caches et temps mesurés :
 ```fish
 tabularium urgent
 tabularium urgent skitarii
+tabularium urgent --notify
 ```
 
 Calcule tout le parc depuis les exports cve du store et écrit un export
@@ -215,12 +219,20 @@ Avec `<host>` : chaque liste en entier, `via` (les entrées exposées qui
 atteignent le paquet), le tableau d'exposition, la ligne des conteneurs, la
 liste `excepted`.
 
+| Ligne ou option | Effet |
+|---|---|
+| `since <date>:` | Avant `export:`, une ligne par changement depuis le lancement précédent (`+` en mal, `-` résolu, `?` inconnu), ou `since <date>: no change`. Absente au premier lancement |
+| `--notify` | Avant ou après `<host>`. Envoie les changements en mal aux canaux de `notify.json`, pour tout le parc. Rien n'est envoyé sans elle |
+
+Événements, canaux et `notify.json` : [notify.md](notify.md).
+
 | Code | Sens |
 |---|---|
 | 0 | Rien d'urgent |
 | 10 | Quelque chose d'urgent |
 | 11 | Quelque chose d'inconnu : pas de catalogue KEV, un hôte non couvert par un scan, une comparaison inconnue, un fichier d'exceptions illisible |
-| 1 | Rien d'enregistré, ou pas d'enregistrement pour `<host>` |
+| 12 | Avec `--notify` : ni 10 ni 11, et une livraison a échoué |
+| 1 | Rien d'enregistré, ou pas d'enregistrement pour `<host>`. Avec `--notify` : `notify.json` absent, illisible ou invalide, avant tout calcul |
 
 Seul `urgent` donne 10. Les trois autres listes ne changent jamais le code de
 sortie, les images non scannées non plus.
@@ -270,6 +282,25 @@ tabularium except skitarii --list
 Écrit une déclaration OpenVEX sur une CVE d'un hôte. `urgent` l'applique à son
 prochain lancement. Options, refus et fichier : [exceptions.md](exceptions.md).
 
+## notify
+
+```fish
+tabularium notify --test
+tabularium notify --test team
+```
+
+Envoie un message de test à chaque canal de `notify.json`, ou à celui nommé.
+Affiche une ligne par canal : `<name>  <type>  delivered` ou `failed (<why>)`.
+Ne lit que `notify.json` : aucun export, aucun état vu. Envoyer de vraies
+nouvelles, c'est `tabularium urgent --notify`. Canaux et fichier :
+[notify.md](notify.md).
+
+| Code | Sens |
+|---|---|
+| 0 | Tout est livré |
+| 12 | Une livraison a échoué |
+| 1 | `notify.json` absent, illisible ou invalide, ou un canal absent du fichier |
+
 ## web
 
 ```fish
@@ -295,7 +326,7 @@ Le site montre des données de vulnérabilité : ne pas le publier.
 | Code | Commande | Sens |
 |---|---|---|
 | 0 | toutes | Fait. Pour `freshness` et `cve` : un export est écrit, peut-être partiel |
-| 1 | toutes | Pas d'enregistrement, pas de `main`, pas de `flake.lock` sur `main`, fichier illisible, répertoire de sortie refusé, hors d'un checkout git ou pas de clé utilisable (`web` excepté), le store de ce dépôt encore sous son ancien nom de répertoire ([store.md](store.md)) |
+| 1 | toutes | Pas d'enregistrement, pas de `main`, pas de `flake.lock` sur `main`, fichier illisible, `notify.json` absent ou invalide (`urgent --notify`, `notify`), répertoire de sortie refusé, hors d'un checkout git ou pas de clé utilisable (`web` excepté), le store de ce dépôt encore sous son ancien nom de répertoire ([store.md](store.md)) |
 | 2 | `record`, `sbom` | Arbre dirty, enregistrement dirty |
 | 3 | `record` | Le fichier existe déjà |
 | 4 | `record` | L'arbre a changé pendant le déploiement, pas enregistré |
@@ -303,6 +334,7 @@ Le site montre des données de vulnérabilité : ne pas le publier.
 | 6 | `sbom` | Toplevel absent du store local, relancer avec `--build` |
 | 10 | `urgent` | Quelque chose d'urgent |
 | 11 | `urgent` | Quelque chose d'inconnu |
+| 12 | `urgent --notify`, `notify` | Une livraison a échoué (10 et 11 l'emportent) |
 | 64 | toutes | Usage |
 | autre | `record` | Le code de sortie de la commande de déploiement |
 
