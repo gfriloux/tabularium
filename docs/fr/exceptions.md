@@ -73,7 +73,7 @@ la main, ou avec `vexctl` (il conserve `status_notes`, où se trouve la date de
 revue).
 
 ```fish
-$EDITOR $TABULARIUM_STORE/nixos/vex/skitarii.openvex.json
+$EDITOR $TABULARIUM_STORE/github.com+o+web/vex/skitarii.openvex.json
 tabularium except skitarii --list
 tabularium urgent skitarii
 ```

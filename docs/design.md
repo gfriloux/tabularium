@@ -196,7 +196,8 @@ Each lot is usable on its own.
    Changes and notifications **done** (2026-12-24): `urgent` prints what changed since the run
    before, `urgent --notify` sends the changes for the worse to channels (mail, webhook,
    command), see [spec](superpowers/specs/2026-12-24-notify-design.md) and [notify.md](notify.md).
-   Next: the `update` state with every input.
+   The `update` state with every input **done** (2026-12-25): `cve` moves every root `github` input to
+   the head it follows, see [spec](superpowers/specs/2026-12-25-update-inputs-design.md).
 
 ## Open questions (owner)
 

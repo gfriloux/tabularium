@@ -25,8 +25,147 @@ tree_state() {
   git diff --binary HEAD | sha256sum
 }
 
+# Key of the repository, set once per run by need_key: the one name the store directory and the exports use.
+REPO_KEY=""
+
+# valid_key <key>: segments joined by /, each starting with [A-Za-z0-9_-], 256 characters at most.
+valid_key() {
+  local LC_ALL=C # ASCII only, whatever the caller's locale (bracket ranges, ${#1} in bytes)
+  [ "${#1}" -le 256 ] &&
+    [[ $1 =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$ ]]
+}
+
+# repo_key: prints the key of this repository, without a newline.
+# TABULARIUM_REPO as it is; else the origin remote when it is a network address (userinfo and port dropped,
+# slashes and one .git dropped, lowercased); else the directory name of the main checkout.
+# Nothing of the remote is ever printed. Returns 1 with a message on stderr when there is no usable key.
+repo_key() {
+  local LC_ALL=C common url rest authority host path key # ASCII only: same key in every locale
+  if ! common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+    echo "tabularium: not in a git checkout" >&2
+    return 1
+  fi
+  if [ -n "${TABULARIUM_REPO:-}" ]; then
+    if ! valid_key "$TABULARIUM_REPO"; then
+      echo "tabularium: TABULARIUM_REPO is not a valid key" >&2
+      return 1
+    fi
+    printf '%s' "$TABULARIUM_REPO"
+    return 0
+  fi
+  url=$(git config --get remote.origin.url 2>/dev/null) || url=""
+  host="" path=""
+  case "$url" in
+    ssh://* | git://* | http://* | https://* | git+ssh://* | ssh+git://*)
+      rest=${url#*://}
+      authority=${rest%%/*}
+      authority=${authority##*@}
+      host=${authority%%:*}
+      if [[ $rest == */* ]]; then path=${rest#*/}; fi
+      ;;
+    "")
+      url=""
+      ;;
+    *)
+      # Another scheme (file://) is local; the scp form has a : before the first /.
+      if [[ $url != *://* && ${url%%/*} == *:* ]]; then
+        host=${url%%:*}
+        host=${host##*@}
+        path=${url#*:}
+      else
+        url=""
+      fi
+      ;;
+  esac
+  if [ -n "$url" ]; then
+    while [[ $path == /* ]]; do path=${path#/}; done
+    while [[ $path == */ ]]; do path=${path%/}; done
+    path=${path%.git}
+    key=$host${path:+/$path}
+    key=${key,,}
+    if ! valid_key "$key"; then
+      echo "tabularium: the origin remote gives no usable key, set TABULARIUM_REPO" >&2
+      return 1
+    fi
+    printf '%s' "$key"
+    return 0
+  fi
+  if ! main_checkout_name; then
+    echo "tabularium: not in a git checkout" >&2
+    return 1
+  fi
+}
+
+# main_checkout_name: prints the directory name of the main checkout (the parent of a .git common directory,
+# else the working tree's own name), without a newline. Returns 1 outside a checkout.
+main_checkout_name() {
+  local common top
+  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  if [ "$(basename "$common")" = .git ]; then
+    printf '%s' "$(basename "$(dirname "$common")")"
+  elif top=$(git rev-parse --show-toplevel 2>/dev/null); then
+    printf '%s' "$(basename "$top")"
+  else
+    return 1
+  fi
+}
+
+# need_key: computes the key in this shell (a failure in $(store) would only leave the subshell) and stops the run on none.
+need_key() {
+  [ -n "$REPO_KEY" ] || REPO_KEY=$(repo_key) || exit 1
+  old_store_check
+}
+
 store() {
-  printf '%s/%s' "${TABULARIUM_STORE:-$HOME/.tabularium}" "$(basename "$(git rev-parse --show-toplevel)")"
+  printf '%s/%s' "${TABULARIUM_STORE:-$HOME/.tabularium}" "${REPO_KEY//\//+}"
+}
+
+# quote_path <path>: the path as a shell reads it back, in single quotes only when it needs them.
+quote_path() {
+  if [[ $1 =~ ^[A-Za-z0-9_./+-]+$ ]]; then
+    printf '%s' "$1"
+  else
+    printf "'%s'" "${1//\'/\'\\\'\'}"
+  fi
+}
+
+# old_store_candidate <dir>: succeeds when <dir> is a store directory of this repository, i.e. the newest record
+# of its deployments (walked from the newest name down) that names a commit this clone has.
+old_store_candidate() {
+  local file commit
+  [ -d "$1/deployments" ] || return 1
+  while IFS= read -r file; do
+    commit=$(jq -r '.predicate.gitCommit // empty | strings' "$file" 2>/dev/null) || continue
+    [[ $commit =~ ^[0-9a-f]{40}$ ]] || continue
+    git cat-file -e "$commit^{commit}" 2>/dev/null
+    return
+  done < <(find "$1/deployments" -mindepth 2 -maxdepth 2 -type f -name '*.json' -printf '%f\t%p\n' 2>/dev/null | sort -r | cut -f2- || true)
+  return 1
+}
+
+# old_store_check: stops the run (exit 1) while the store of this repository still sits under a checkout's name:
+# the working tree's, then the main checkout's. A directory counts only when old_store_candidate recognises it.
+old_store_check() {
+  local root old new top name
+  root=${TABULARIUM_STORE:-$HOME/.tabularium}
+  new=$(store)
+  top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
+  for name in "$(basename "$top")" "$(main_checkout_name || true)"; do
+    old=$root/$name
+    [ -n "$name" ] && [ "$old" != "$new" ] || continue
+    old_store_candidate "$old" || continue
+    {
+      echo "tabularium: the store of this repository moved"
+      echo "  from: $old"
+      echo "  to:   $new"
+      if [ -e "$new" ]; then
+        echo "  merge the first into the second by hand, then remove it"
+      else
+        echo "  run:  mv $(quote_path "$old") $(quote_path "$new")"
+      fi
+    } >&2
+    exit 1
+  done
 }
 
 # sha256 (hex) of the NAR of a valid store path.
@@ -120,7 +259,7 @@ record() {
   local json
   json=$(jq -n \
     --arg path "$out_path" --arg sha256 "$sha256" \
-    --arg host "$host" --arg repo "$(basename "$PWD")" --arg commit "$commit" \
+    --arg host "$host" --arg repo "$REPO_KEY" --arg commit "$commit" \
     --argjson dirty "$dirty" \
     --arg at "${ts:0:4}-${ts:4:2}-${ts:6:2}T${ts:9:2}:${ts:11:2}:${ts:13:2}Z" \
     '{
@@ -194,7 +333,25 @@ gh_api() {
   local headers='Accept: application/vnd.github+json'
   # Headers on stdin keep the token out of the process list.
   [ -z "${GITHUB_TOKEN:-}" ] || headers+=$'\n'"Authorization: Bearer $GITHUB_TOKEN"
-  printf '%s\n' "$headers" | curl -fsS --max-time 30 -H @- "https://api.github.com/$1"
+  # A renamed repository answers 301: followed once, by hand, and only to api.github.com
+  # (curl -L would follow anywhere). The status and the redirect come after the body.
+  local url="https://api.github.com/$1" answer meta hop
+  for hop in 1 2; do
+    answer=$(printf '%s\n' "$headers" | curl -sS --max-time 30 -H @- -w '\n%{http_code}\t%{redirect_url}' "$url") || return 1
+    meta=${answer##*$'\n'}
+    case ${meta%%$'\t'*} in
+      200)
+        printf '%s\n' "${answer%$'\n'*}"
+        return 0
+        ;;
+      301 | 302 | 307 | 308)
+        url=${meta#*$'\t'}
+        [[ $hop = 1 && $url == https://api.github.com/* ]] || return 1
+        ;;
+      *) return 1 ;;
+    esac
+  done
+  return 1
 }
 
 # Lag of <to> behind <from>: commits from the API, else status from the dates alone.
@@ -231,6 +388,73 @@ nixpkgs_inputs() {
         and ($node.locked.owner | ascii_downcase) == "nixos"
         and $node.locked.repo == "nixpkgs")
     | [$k, $node.locked.rev, $node.locked.lastModified, $node.original.ref // ""] | @tsv'
+}
+
+# Root inputs of flake.lock at <commit>, as {taken: [{name, owner, repo, ref, from}], skipped: [{name, reason}]},
+# both in name order. taken = a node of their own that nix flake update moves along a branch of github.com: original
+# of type github, no rev, no other host, fields of the lock strings (ref: original.ref or ""). skipped, reason in
+# this order: "not github" (another type, an indirect input, a field that is not a string), "other host", "pinned"
+# (original.rev). An input that follows another is in neither; a lock that is unreadable gives neither.
+root_inputs() {
+  local none='{"taken":[],"skipped":[]}' out
+  if ! git cat-file -e "$1:flake.lock" 2>/dev/null; then
+    echo "$none"
+    return 0
+  fi
+  out=$(git show "$1:flake.lock" | jq -sc '
+    def str: . == null or type == "string";
+    def reason:
+      if (.node.original | type) != "object" or .node.original.type != "github" or .node.locked.type != "github"
+         or ([.node.locked.owner, .node.locked.repo, .node.locked.rev, .node.original.ref] | all(str) | not)
+      then "not github"
+      elif [.node.original.host, .node.locked.host] | any(. != null and . != "github.com") then "other host"
+      elif .node.original.rev != null then "pinned"
+      else null end;
+    if length != 1 then error("not one document") else .[0] end
+    | .nodes as $n
+    | [$n[.root].inputs // {} | to_entries[] | select(.value | type == "string") | {name: .key, node: $n[.value]}]
+    | map(. + {reason: reason}) as $all
+    | {taken: [$all[] | select(.reason == null)
+               | {name, owner: (.node.locked.owner // ""), repo: (.node.locked.repo // ""),
+                  ref: (.node.original.ref // ""), from: (.node.locked.rev // "")}] | sort_by(.name),
+       skipped: [$all[] | select(.reason != null) | {name, reason}] | sort_by(.name)}' 2>/dev/null) || out=$none
+  printf '%s\n' "$out"
+}
+
+# Head of <ref> (HEAD when empty) of github:<owner>/<repo>, 40 hex, through the API behind a one-hour cache
+# ($TABULARIUM_STORE/.heads.json, {"<owner>/<repo>@<ref>": {sha, at}}; unreadable: treated as empty).
+# Exit 1 when a name is not plain, or the head is unknown.
+input_head() {
+  local owner=$1 repo=$2 ref=${3:-} key cache now stamp sha json tmp
+  [[ $owner =~ ^[A-Za-z0-9._-]+$ && $repo =~ ^[A-Za-z0-9._-]+$ && $ref =~ ^[A-Za-z0-9._/-]*$ ]] || return 1
+  case "$owner$repo$ref" in *..*) return 1 ;; esac
+  key="$owner/$repo@$ref"
+  cache="${TABULARIUM_STORE:-$HOME/.tabularium}/.heads.json"
+  stamp=${TABULARIUM_NOW:-}
+  if [ -n "$stamp" ]; then
+    now=$(date -u -d "${stamp:0:4}-${stamp:4:2}-${stamp:6:2} ${stamp:9:2}:${stamp:11:2}:${stamp:13:2}" +%s) || return 1
+  else
+    now=$(date -u +%s)
+  fi
+  if [ -f "$cache" ] &&
+    sha=$(jq -er --arg k "$key" --argjson now "$now" '
+      .[$k] | select((.sha | type) == "string" and (.at | type) == "number" and $now - .at < 3600 and $now >= .at) | .sha' "$cache" 2>/dev/null) &&
+    [[ $sha =~ ^[0-9a-f]{40}$ ]]; then
+    printf '%s\n' "$sha"
+    return 0
+  fi
+  json=$(gh_api "repos/$owner/$repo/commits/${ref:-HEAD}") || return 1
+  sha=$(jq -er '.sha' <<<"$json" 2>/dev/null) || return 1
+  [[ $sha =~ ^[0-9a-f]{40}$ ]] || return 1
+  mkdir -p "$(dirname "$cache")"
+  tmp=$(mktemp "$(dirname "$cache")/.heads.XXXXXX")
+  if { jq -sce 'if length == 1 and (.[0] | type) == "object" then .[0] else empty end' "$cache" 2>/dev/null || echo '{}'; } |
+    jq -c --arg k "$key" --arg s "$sha" --argjson now "$now" '.[$k] = {sha: $s, at: $now}' >"$tmp"; then
+    mv "$tmp" "$cache"
+  else
+    rm -f "$tmp"
+  fi
+  printf '%s\n' "$sha"
 }
 
 freshness() {
@@ -319,7 +543,7 @@ freshness() {
 
   local statement
   statement=$(jq -n \
-    --arg blob "$(git rev-parse "$main:flake.lock")" --arg repo "$(basename "$PWD")" \
+    --arg blob "$(git rev-parse "$main:flake.lock")" --arg repo "$REPO_KEY" \
     --arg main "$main" --argjson inputs "$inputs" --argjson hosts "$hosts" \
     --arg at "${ts:0:4}-${ts:4:2}-${ts:6:2}T${ts:9:2}:${ts:11:2}:${ts:13:2}Z" \
     '{
@@ -418,6 +642,18 @@ sbom() {
   sbom_summary "$file"
 }
 
+# nix eval, its stderr without the "not writing modified lock file" block: nix
+# prints it on every call that overrides an input, the build already showed it.
+# The rest of stderr comes out when the evaluation ends.
+nix_eval() {
+  local err code=0
+  err=$(mktemp)
+  nix eval "$@" 2>"$err" || code=$?
+  sed -E ':w; /^warning: not writing modified lock file /{:a; $d; N; /\n(• |  )[^\n]*$/{s/\n[^\n]*$//; ba}; s/^[^\n]*\n//; bw}' "$err" >&2 || cat "$err" >&2
+  rm -f "$err"
+  return "$code"
+}
+
 # What one state exposes: <toplevel> is its store path, <config> the installable
 # of its NixOS system, then extra nix arguments. Prints the exposure JSON, or null
 # when the evaluation fails; warnings go to file descriptor 3, one per line.
@@ -427,7 +663,7 @@ cve_exposure() {
   local toplevel=$1 config=$2 dir i line roots
   shift 2
   dir=$(mktemp -d)
-  if ! nix eval --json --impure "$config" "$@" \
+  if ! nix_eval --json --impure "$config" "$@" \
     --apply "s: let e = import $TABULARIUM_NIX/exposure.nix s; in {inherit (e) deduced images containers platform;}" >"$dir/eval.json"; then
     echo null >"${TABULARIUM_CONTAINERS_FILE:-/dev/null}"
     rm -rf "$dir"
@@ -676,7 +912,7 @@ cve_state() {
     path=$target
   fi
   if [ -n "$config" ]; then
-    important=$(nix eval --json --impure "$config" "$@" --apply "import $TABULARIUM_NIX/important.nix") || important=null
+    important=$(nix_eval --json --impure "$config" "$@" --apply "import $TABULARIUM_NIX/important.nix") || important=null
   fi
 
   dir=$(mktemp -d)
@@ -743,6 +979,7 @@ cve_summary() {
     include "text";
     .predicate
     | comparison_lines(.states; .comparisons; false),
+      (.states.update | update_lines),
       (("deployed", "main") as $s | (.states[$s].images // [])[]
         | select(.status == "not scanned")
         | "\($s): image \(.name | clean) not scanned (\(.reason | clean))"),
@@ -837,26 +1074,69 @@ cve() {
   main_state=$(cve_state main "git+file://$PWD?rev=$main#$attr.config.system.build.toplevel" \
     "git+file://$PWD?rev=$main#$attr" "$no_build")
 
-  # main with its root nixpkgs input moved to the head of the branch it follows.
-  local update locked="" branch="" refs head="" nixpkgs
-  IFS=$'\t' read -r _ locked _ branch < <(nixpkgs_inputs "$main" | grep $'^nixpkgs\t') || true
-  nixpkgs=$(jq -nc --arg b "$branch" --arg f "$locked" '{branch: $b, from: $f, to: null}')
-  if [ -z "$locked" ] || [ -z "$branch" ]; then
-    update='{"status":"skipped","reason":"no root nixpkgs input"}'
-  elif ! refs=$(gh_api "repos/NixOS/nixpkgs/git/matching-refs/heads/$branch") ||
-    ! head=$(jq -er --arg r "refs/heads/$branch" '.[] | select(.ref == $r) | .object.sha' <<<"$refs"); then
-    update=$(jq -c --argjson n "$nixpkgs" -n '{status: "skipped", reason: "upstream unavailable", nixpkgs: $n}')
-  else
-    nixpkgs=$(jq -c --arg h "$head" '.to = $h' <<<"$nixpkgs")
-    if [ "$head" = "$locked" ]; then
-      # The same export as a scan of its own: the update state has no images.
-      update=$(jq -c 'if .status == "scanned" then .images = null | .imagesDb = null else . end' <<<"$main_state")
-    else
-      update=$(cve_state update "git+file://$PWD?rev=$main#$attr.config.system.build.toplevel" \
-        "git+file://$PWD?rev=$main#$attr" "$no_build" --override-input nixpkgs "github:NixOS/nixpkgs/$head")
+  # main with every root github input moved to the head it follows. Lock strings never go through a line-based
+  # read: one input at a time, by index, each field decoded alone; a control character anywhere in an input
+  # makes it unavailable without a request.
+  local update roots overrides=() i name owner repo ref to ok
+  roots=$(root_inputs "$main")
+  printf '%s\n' "$roots" >"$work/roots.json"
+  : >"$work/inputs.ndjson"
+  for ((i = 0; i < $(jq '.taken | length' "$work/roots.json"); i++)); do
+    ok=$(jq -r --argjson i "$i" '.taken[$i] | [.name, .owner, .repo, .ref, .from] | all(test("[\u0000-\u001f\u007f-\u009f]") | not)' "$work/roots.json")
+    to=""
+    if [ "$ok" = true ]; then
+      owner=$(jq -r --argjson i "$i" '.taken[$i].owner' "$work/roots.json")
+      repo=$(jq -r --argjson i "$i" '.taken[$i].repo' "$work/roots.json")
+      ref=$(jq -r --argjson i "$i" '.taken[$i].ref' "$work/roots.json")
+      to=$(input_head "$owner" "$repo" "$ref") || to=""
     fi
-    update=$(jq -c --argjson n "$nixpkgs" '. + {nixpkgs: $n}' <<<"$update")
+    jq -c --argjson i "$i" --arg to "$to" '
+      .taken[$i] + {to: (if $to == "" then null else $to end)}
+      | .status = (if .to == null then "unavailable" elif .to == .from then "current" else "moved" end)' "$work/roots.json" >>"$work/inputs.ndjson"
+  done
+  jq -sc --slurpfile roots "$work/roots.json" '{
+    inputs: .,
+    inputsSkipped: $roots[0].skipped,
+    nixpkgs: ((map(select(.name == "nixpkgs"))[0] // {ref: "", from: "", to: null}) | {branch: .ref, from: .from, to: .to})}' \
+    "$work/inputs.ndjson" >"$work/inputs.json"
+  for i in $(jq -r '.inputs | to_entries[] | select(.value.status == "moved") | .key' "$work/inputs.json"); do
+    name=$(jq -r --argjson i "$i" '.inputs[$i].name' "$work/inputs.json")
+    owner=$(jq -r --argjson i "$i" '.inputs[$i].owner' "$work/inputs.json")
+    repo=$(jq -r --argjson i "$i" '.inputs[$i].repo' "$work/inputs.json")
+    to=$(jq -r --argjson i "$i" '.inputs[$i].to' "$work/inputs.json")
+    overrides+=(--override-input "$name" "github:$owner/$repo/$to")
+  done
+  if [ "$(jq '.inputs | length' "$work/inputs.json")" -eq 0 ]; then
+    update='{"status":"skipped","reason":"no root input to update"}'
+  elif [ "$(jq '[.inputs[] | select(.status != "unavailable")] | length' "$work/inputs.json")" -eq 0 ]; then
+    update='{"status":"skipped","reason":"upstream unavailable"}'
+  elif [ "${#overrides[@]}" -eq 0 ]; then
+    # The same export as a scan of its own: the update state has no images.
+    update=$(jq -c 'if .status == "scanned" then .images = null | .imagesDb = null else . end' <<<"$main_state")
+  else
+    update=$(cve_state update "git+file://$PWD?rev=$main#$attr.config.system.build.toplevel" \
+      "git+file://$PWD?rev=$main#$attr" "$no_build" "${overrides[@]}")
   fi
+  # Every moved input failed to build: once more with nixpkgs alone, the other moved inputs kept.
+  local fallback=null
+  if [ "${#overrides[@]}" -gt 3 ] && [ "$(jq -r '.status + "/" + (.reason // "")' <<<"$update")" = "failed/build failed" ] &&
+    [ "$(jq '[.inputs[] | select(.name == "nixpkgs" and .status == "moved")] | length' "$work/inputs.json")" -eq 1 ]; then
+    fallback='"nixpkgs"'
+    i=$(jq -r '.inputs | to_entries[] | select(.value.name == "nixpkgs") | .key' "$work/inputs.json")
+    owner=$(jq -r --argjson i "$i" '.inputs[$i].owner' "$work/inputs.json")
+    repo=$(jq -r --argjson i "$i" '.inputs[$i].repo' "$work/inputs.json")
+    to=$(jq -r --argjson i "$i" '.inputs[$i].to' "$work/inputs.json")
+    jq -c '.inputs |= map(if .status == "moved" and .name != "nixpkgs" then .status = "kept" else . end)' "$work/inputs.json" >"$work/inputs.kept.json"
+    mv "$work/inputs.kept.json" "$work/inputs.json"
+    update=$(cve_state update "git+file://$PWD?rev=$main#$attr.config.system.build.toplevel" \
+      "git+file://$PWD?rev=$main#$attr" "$no_build" --override-input nixpkgs "github:$owner/$repo/$to")
+  fi
+  update=$(jq -c --slurpfile i "$work/inputs.json" --argjson fb "$fallback" '
+    . + $i[0] + {fallback: $fb}
+    | if .status == "scanned"
+      then .warnings = ((.warnings // []) + [.inputs[] | select(.status == "unavailable") | "input \(.name): upstream unavailable"])
+      else . end
+    | if $fb != null then .warnings = ((.warnings // []) + ["every input: build failed, nixpkgs only"]) else . end' <<<"$update")
 
   # States can exceed what one command-line argument may hold: they go
   # through files (printf is a builtin, not subject to that limit).
@@ -878,7 +1158,7 @@ cve() {
   statement=$(jq -n --argjson subjects "$subjects" \
     --slurpfile d "$work/deployed.json" --slurpfile m "$work/main.json" --slurpfile u "$work/update.json" \
     --slurpfile cd "$work/deploy.json" --slurpfile cu "$work/update-cmp.json" \
-    --arg host "$host" --arg repo "$(basename "$PWD")" --arg main "$main" \
+    --arg host "$host" --arg repo "$REPO_KEY" --arg main "$main" \
     --arg at "${ts:0:4}-${ts:4:2}-${ts:6:2}T${ts:9:2}:${ts:11:2}:${ts:13:2}Z" '{
       "_type": "https://in-toto.io/Statement/v1",
       subject: $subjects,
@@ -1096,7 +1376,7 @@ urgent() {
   ts="${TABULARIUM_NOW:-$(date -u +%Y%m%dT%H%M%SZ)}"
   file=$(store)/urgency/$ts.json
   vex_documents "$work/input.json" "$work/vex.json"
-  jq -c -L "$TABULARIUM_JQ" --slurpfile kev "$kev" --slurpfile vex "$work/vex.json" --arg repo "$(basename "$PWD")" \
+  jq -c -L "$TABULARIUM_JQ" --slurpfile kev "$kev" --slurpfile vex "$work/vex.json" --arg repo "$REPO_KEY" \
     --arg now "${ts:0:4}-${ts:4:2}-${ts:6:2}T${ts:9:2}:${ts:11:2}:${ts:13:2}Z" '
     include "urgency";
     {"_type": "https://in-toto.io/Statement/v1", subject: [],
@@ -1212,7 +1492,7 @@ except() {
   containers_json=$(jq -nc '$ARGS.positional' --args -- "${containers[@]}")
   now_iso="${now:0:4}-${now:4:2}-${now:6:2}T${now:9:2}:${now:11:2}:${now:13:2}Z"
   author=$(git config user.name 2>/dev/null || true)
-  if ! new=$(if [ -e "$doc" ]; then cat "$doc"; else echo null; fi | jq -s -c -L "$TABULARIUM_JQ" --arg host "$host" --arg repo "$(basename "$PWD")" \
+  if ! new=$(if [ -e "$doc" ]; then cat "$doc"; else echo null; fi | jq -s -c -L "$TABULARIUM_JQ" --arg host "$host" --arg repo "$REPO_KEY" \
     --arg author "${author:-tabularium}" --arg now "$now_iso" --arg cve "$cve" --argjson containers "$containers_json" \
     --arg package "$package" --arg justification "$justification" --arg later "$later" --arg reason "$reason" --argjson has_reason "$has_reason" '
     include "vex";
@@ -1456,38 +1736,47 @@ notify() {
 case "${1:-}" in
   last)
     shift
+    need_key
     last "$@"
     ;;
   record)
     shift
+    need_key
     record "$@"
     ;;
   freshness)
     shift
+    need_key
     freshness "$@"
     ;;
   sbom)
     shift
+    need_key
     sbom "$@"
     ;;
   cve)
     shift
+    need_key
     cve "$@"
     ;;
   status)
     shift
+    need_key
     status "$@"
     ;;
   urgent)
     shift
+    need_key
     urgent "$@"
     ;;
   except)
     shift
+    need_key
     except "$@"
     ;;
   notify)
     shift
+    [ -n "${TABULARIUM_NOTIFY:-}" ] || need_key
     notify "$@"
     ;;
   web)

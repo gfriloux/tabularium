@@ -38,6 +38,7 @@ Chemins et formats de ce qui est écrit : [store.md](store.md).
 | Variable | Effet |
 |---|---|
 | `TABULARIUM_STORE` | Répertoire du store, par défaut `$HOME/.tabularium` |
+| `TABULARIUM_REPO` | Clé du dépôt à la place de celle déduite d'`origin`, p. ex. `alpha/web`. Voir [store.md](store.md) |
 | `GITHUB_TOKEN` | Facultatif. Sans lui l'API GitHub autorise 60 requêtes par heure |
 | `TABULARIUM_NOW` | Remplace l'horloge (`YYYYMMDDTHHMMSSZ`). Tests uniquement |
 
@@ -128,12 +129,12 @@ Scanne trois états de l'hôte et les compare :
 |---|---|
 | `deployed` | Le toplevel du dernier enregistrement |
 | `main` | L'hôte à `main` |
-| `update` | `main` avec son input `nixpkgs` racine à la tête de sa branche amont |
+| `update` | `main` avec chaque input `github` racine à la tête qu'il suit (sa branche, sinon la branche par défaut) |
 
 | Comparaison | Répond à |
 |---|---|
 | `deployed → main` | Que corrigerait un déploiement ? |
-| `main → update` | Que corrigerait une mise à jour de nixpkgs ? |
+| `main → update` | Que corrigerait une mise à jour de tous les inputs ? |
 
 Chaque comparaison affiche les CVE corrigées (par niveau), nouvelles et
 restantes, les compteurs de CVE du noyau à part, et les montées de version des
@@ -152,6 +153,12 @@ tableau d'exposition de l'état déployé et `export: <path>`.
 | `--osv` | Interroge aussi OSV. Désactivé par défaut : cela envoie la liste des composants de l'hôte à api.osv.dev |
 | `--no-images` | Aucune image n'est téléchargée ni scannée (`not scanned (skipped)`) |
 
+| Ligne | Sens |
+|---|---|
+| `update: 12 inputs, 4 moved (alpha, beta, nixpkgs, web)` | Inputs `github` racine pris, ceux qui ont bougé. Absente si aucun n'est pris |
+| `update: not moved: gamma (upstream unavailable), delta (kept), epsilon (not github)` | Dans cet ordre, chacun par nom. `kept` : a bougé en amont, écarté par le repli ; `not github` (autre type, input indirect), `other host`, `pinned` (par rev) : gardé tel que verrouillé |
+| `update: all inputs failed (build), nixpkgs only` | La construction avec tous les inputs a échoué : `update` est `main` avec `nixpkgs` seul |
+
 | Marqueur | Sens |
 |---|---|
 | `<state>: N derivations to build` | L'état n'est pas dans le store local |
@@ -167,6 +174,12 @@ Code 1 sans enregistrement, sans branche `main` ou sans `flake.lock` sur
 `main`. Code 0 dès qu'un export est écrit : un état peut y être `skipped` ou
 `failed`. Quand un scanner échoue, la fin de son journal part sur stderr,
 jamais dans l'export.
+
+Les têtes des inputs viennent de l'API GitHub (`GITHUB_TOKEN` facultatif,
+nécessaire pour un dépôt privé), en cache une heure dans `.heads.json`
+([store.md](store.md)). Une tête non résolue rend `main → update` `degraded` quand l'état est scanné ; si aucune tête n'est résolue l'état est `skipped (upstream unavailable)` et la comparaison est indisponible.
+`nix flake update` ne déplace pas un input épinglé par rev, un input indirect suit le registre, un input d'un autre hôte n'atteint jamais api.github.com : les trois sont ignorés.
+Le repli demande plus d'un input déplacé, `nixpkgs` parmi eux.
 
 Exposition : [exposure.md](exposure.md). Images, caches et temps mesurés :
 [images.md](images.md).
@@ -282,7 +295,7 @@ Le site montre des données de vulnérabilité : ne pas le publier.
 | Code | Commande | Sens |
 |---|---|---|
 | 0 | toutes | Fait. Pour `freshness` et `cve` : un export est écrit, peut-être partiel |
-| 1 | toutes | Pas d'enregistrement, pas de `main`, pas de `flake.lock` sur `main`, fichier illisible, répertoire de sortie refusé |
+| 1 | toutes | Pas d'enregistrement, pas de `main`, pas de `flake.lock` sur `main`, fichier illisible, répertoire de sortie refusé, hors d'un checkout git ou pas de clé utilisable (`web` excepté), le store de ce dépôt encore sous son ancien nom de répertoire ([store.md](store.md)) |
 | 2 | `record`, `sbom` | Arbre dirty, enregistrement dirty |
 | 3 | `record` | Le fichier existe déjà |
 | 4 | `record` | L'arbre a changé pendant le déploiement, pas enregistré |
@@ -298,8 +311,8 @@ Le site montre des données de vulnérabilité : ne pas le publier.
 | Limite | Effet |
 |---|---|
 | Déployé ne veut pas dire démarré | Après un `switch` l'ancien noyau tourne jusqu'au redémarrage ; tabularium ne peut pas le savoir |
-| Store indexé par le nom du répertoire du checkout | Renommer le checkout, ou cloner sous un autre nom, repart d'un historique vide |
-| État `update` | Ne déplace que l'input `nixpkgs` racine, pas les autres inputs |
+| Store indexé par le remote `origin` | Renommer ou déplacer le dépôt, ou un alias d'hôte ssh, change la clé : historique vide jusqu'à un `mv` ou `TABULARIUM_REPO` ([store.md](store.md)) |
+| État `update` | Les inputs qui ne sont pas `github` restent tels que verrouillés ; un dépôt privé demande `GITHUB_TOKEN` ; construit plus souvent que l'état de `main` |
 | `freshness` | Inputs nixpkgs racine uniquement ; branches `nixpkgs-unstable` et `-small` non gérées |
 | Images construites par Nix, registres privés | Non scannés |
 | Changements faits sur un hôte hors de la commande de déploiement | Non vus |
