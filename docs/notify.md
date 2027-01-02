@@ -135,5 +135,5 @@ next `--notify` sends everything since.
 - A `command` channel cannot use the terminal: its stdout goes to stderr, Ctrl-C reaches it after at most the timeout.
 - Two concurrent `urgent --notify` runs can both deliver the same news.
 - Without a KEV catalogue, list news (`urgent`, `exploited`, `expired`, `resolved`) is held back until it returns.
-- `notify --test` has only run against fakes (`curl`, `sendmail`, a command) so far: a first real `tabularium notify --test` is the way to check a channel.
+- `notify --test` delivered for real on a `command` and a `webhook` channel (2027-01-02). A `mail` channel and a real `urgent --notify` delivery have only run against fakes (`sendmail`, `curl`): `tabularium notify --test <name>` is the way to check a channel.
 - No scheduling, no retry inside a run, no chat-specific payload, no authentication header: `command` covers them.
